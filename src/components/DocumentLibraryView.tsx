@@ -10,7 +10,6 @@ import { useObjectUrl } from '../hooks/useObjectUrl';
 import type { DocumentSummary } from '../types/scanner';
 import { formatRelativeDate } from '../utils/fileName';
 import { ImageSourcePickerModal } from './ImageSourcePickerModal';
-import { StorageIndicator } from './StorageIndicator';
 
 interface DocumentLibraryCardProps {
   doc: DocumentSummary;
@@ -139,10 +138,6 @@ interface DocumentLibraryViewProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   isLoading: boolean;
-  storageEstimate: { usage: number; quota: number } | null;
-  isOpenCvCached: boolean;
-  isCachingOpenCv: boolean;
-  onCacheOpenCv: () => void;
   onQuickScanFiles: (files: FileList, source: 'camera' | 'gallery') => void;
   onOpenDocument: (documentId: string) => void;
   onRenameDocument: (documentId: string, title: string) => void;
@@ -155,10 +150,6 @@ export function DocumentLibraryView({
   searchQuery,
   onSearchChange,
   isLoading,
-  storageEstimate,
-  isOpenCvCached,
-  isCachingOpenCv,
-  onCacheOpenCv,
   onQuickScanFiles,
   onOpenDocument,
   onRenameDocument,
@@ -231,13 +222,6 @@ export function DocumentLibraryView({
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-        <StorageIndicator
-          storageEstimate={storageEstimate}
-          isOpenCvCached={isOpenCvCached}
-          isCachingOpenCv={isCachingOpenCv}
-          onCacheOpenCv={onCacheOpenCv}
-        />
-
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1 sm:max-w-sm">
             <label htmlFor="search-documents" className="sr-only">

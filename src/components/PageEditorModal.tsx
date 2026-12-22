@@ -38,7 +38,6 @@ interface PageEditorModalProps {
   initialTab?: EditorTab;
   autoDetectOnMount?: boolean;
   onClose: () => void;
-  onOpenCvUsed?: () => void;
   onSave: (edits: {
     cropQuad: CropQuad | null;
     rotation: PageRotation;
@@ -63,15 +62,12 @@ export function PageEditorModal({
   initialTab = 'filter',
   autoDetectOnMount = false,
   onClose,
-  onOpenCvUsed,
   onSave,
   onApplyFilterToAll,
 }: PageEditorModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const renderCounterRef = useRef(0);
   const didAutoDetectRef = useRef(false);
-  const onOpenCvUsedRef = useRef(onOpenCvUsed);
-  onOpenCvUsedRef.current = onOpenCvUsed;
 
   const [tab, setTab] = useState<EditorTab>(initialTab);
   const [draftQuad, setDraftQuad] = useState<CropQuad>(page.cropQuad ?? DEFAULT_INSET_QUAD);
@@ -124,13 +120,6 @@ export function PageEditorModal({
       .then((blob) => {
         if (!cancelled && reqId === renderCounterRef.current) {
           setPreviewBlob(blob);
-          if (
-            activeQuad ||
-            draftFilter === 'magic-color' ||
-            draftFilter === 'bw-clean'
-          ) {
-            onOpenCvUsedRef.current?.();
-          }
         }
       })
       .catch((error) => {
@@ -159,7 +148,6 @@ export function PageEditorModal({
       const result = await detectDocumentQuad(page.originalBlob);
       setDraftQuad(result.quad);
       setHasCustomCrop(true);
-      onOpenCvUsedRef.current?.();
       setStatusMessage(
         result.detected
           ? '4 sudut kertas berhasil terdeteksi. Geser titik bila perlu.'
@@ -198,13 +186,6 @@ export function PageEditorModal({
         },
         (done, total) => setApplyAllProgress({ done, total }),
       );
-      if (
-        draftFilter === 'magic-color' ||
-        draftFilter === 'bw-clean' ||
-        activeQuad !== null
-      ) {
-        onOpenCvUsedRef.current?.();
-      }
       if (ok) {
         dialogRef.current?.close();
       }
@@ -249,13 +230,6 @@ export function PageEditorModal({
             filter: draftFilter,
             quality: 0.9,
           });
-          if (
-            activeQuad ||
-            draftFilter === 'magic-color' ||
-            draftFilter === 'bw-clean'
-          ) {
-            onOpenCvUsed?.();
-          }
         }
       }
 

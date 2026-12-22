@@ -18,7 +18,7 @@ export function App() {
   const store = useDocumentStore({
     onSummaryUpdated: library.syncSummary,
   });
-  const pwa = usePwaStatus(library.refreshStorageEstimate);
+  const pwa = usePwaStatus();
 
   const [editorLaunch, setEditorLaunch] = useState<{
     pageId: string;
@@ -31,15 +31,11 @@ export function App() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  const {
-    refreshDocuments,
-    refreshStorageEstimate,
-  } = library;
+  const { refreshDocuments } = library;
   const {
     addFiles: addFilesToStore,
     closeDocument: closeActiveDocument,
   } = store;
-  const { checkOpenCvCached } = pwa;
 
   const handleFilesAdded = useCallback(
     async (files: FileList, source: 'camera' | 'gallery') => {
@@ -60,24 +56,17 @@ export function App() {
     setIsAddPagePickerOpen(false);
     closeActiveDocument();
     void refreshDocuments();
-    void refreshStorageEstimate();
-  }, [closeActiveDocument, refreshDocuments, refreshStorageEstimate]);
-
-  const handleOpenCvUsed = useCallback(() => {
-    void checkOpenCvCached();
-    void refreshStorageEstimate();
-  }, [checkOpenCvCached, refreshStorageEstimate]);
+  }, [closeActiveDocument, refreshDocuments]);
 
   const editingIndex = editorLaunch
     ? store.pages.findIndex((p) => p.id === editorLaunch.pageId)
     : -1;
   const editingPage = editingIndex >= 0 ? store.pages[editingIndex] : null;
 
-  const activeError = store.errorMessage ?? library.errorMessage ?? pwa.pwaError;
+  const activeError = store.errorMessage ?? library.errorMessage;
   const dismissActiveError = () => {
     store.clearError();
     library.clearError();
-    pwa.clearPwaError();
   };
 
   if (!store.activeDocument) {
@@ -117,10 +106,6 @@ export function App() {
           searchQuery={library.searchQuery}
           onSearchChange={library.setSearchQuery}
           isLoading={library.isLoading}
-          storageEstimate={library.storageEstimate}
-          isOpenCvCached={pwa.isOpenCvCached}
-          isCachingOpenCv={pwa.isCachingOpenCv}
-          onCacheOpenCv={() => void pwa.cacheOpenCvForOffline()}
           onQuickScanFiles={(files, source) => void handleFilesAdded(files, source)}
           onOpenDocument={(id) => void store.openDocument(id)}
           onRenameDocument={(id, title) => void library.renameDocument(id, title)}
@@ -252,7 +237,6 @@ export function App() {
           initialTab={editorLaunch.initialTab}
           autoDetectOnMount={editorLaunch.autoDetect}
           onClose={() => setEditorLaunch(null)}
-          onOpenCvUsed={handleOpenCvUsed}
           onSave={(edits) => store.savePageEdits(editingPage.id, edits)}
           onApplyFilterToAll={(filter, currentEdits, onProgress) =>
             store.applyFilterToAllPages(

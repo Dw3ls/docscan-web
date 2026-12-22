@@ -4,6 +4,7 @@ dist-ssr/
 *.tsbuildinfo
 .vite/
 coverage/
+.vercel/
 .env
 .env.*
 !.env.example
