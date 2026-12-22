@@ -1,0 +1,522 @@
+import {
+  Check,
+  Crop,
+  Layers,
+  Loader2,
+  RotateCcw,
+  RotateCw,
+  ScanLine,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useObjectUrl } from '../hooks/useObjectUrl';
+import { processPageNonDestructive } from '../services/imageProcessor';
+import {
+  detectDocumentQuad,
+  getOpenCvStatus,
+  subscribeOpenCvStatus,
+  type OpenCvStatus,
+} from '../services/opencvClient';
+import {
+  DEFAULT_INSET_QUAD,
+  FULL_FRAME_QUAD,
+  type CropQuad,
+  type FilterMode,
+  type PageRotation,
+  type StoredPage,
+} from '../types/scanner';
+import { CropOverlay } from './CropOverlay';
+import { FilterBar } from './FilterBar';
+
+type EditorTab = 'crop' | 'filter';
+
+interface PageEditorModalProps {
+  page: StoredPage;
+  pageNumber: number;
+  totalPages: number;
+  initialTab?: EditorTab;
+  autoDetectOnMount?: boolean;
+  onClose: () => void;
+  onOpenCvUsed?: () => void;
+  onSave: (edits: {
+    cropQuad: CropQuad | null;
+    rotation: PageRotation;
+    filter: FilterMode;
+    processedBlob: Blob | null;
+  }) => Promise<boolean>;
+  onApplyFilterToAll?: (
+    filter: FilterMode,
+    currentEdits: {
+      cropQuad: CropQuad | null;
+      rotation: PageRotation;
+      processedBlob: Blob | null;
+    },
+    onProgress: (done: number, total: number) => void,
+  ) => Promise<boolean>;
+}
+
+export function PageEditorModal({
+  page,
+  pageNumber,
+  totalPages,
+  initialTab = 'filter',
+  autoDetectOnMount = false,
+  onClose,
+  onOpenCvUsed,
+  onSave,
+  onApplyFilterToAll,
+}: PageEditorModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const renderCounterRef = useRef(0);
+  const didAutoDetectRef = useRef(false);
+  const onOpenCvUsedRef = useRef(onOpenCvUsed);
+  onOpenCvUsedRef.current = onOpenCvUsed;
+
+  const [tab, setTab] = useState<EditorTab>(initialTab);
+  const [draftQuad, setDraftQuad] = useState<CropQuad>(page.cropQuad ?? DEFAULT_INSET_QUAD);
+  const [hasCustomCrop, setHasCustomCrop] = useState<boolean>(page.cropQuad !== null);
+  const [draftRotation, setDraftRotation] = useState<PageRotation>(page.rotation);
+  const [draftFilter, setDraftFilter] = useState<FilterMode>(page.filter);
+
+  const [previewBlob, setPreviewBlob] = useState<Blob | null>(page.processedBlob);
+  const [isRendering, setIsRendering] = useState(false);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isApplyingAll, setIsApplyingAll] = useState(false);
+  const [applyAllProgress, setApplyAllProgress] = useState({ done: 0, total: totalPages });
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [openCvStatus, setOpenCvStatus] = useState<OpenCvStatus>(getOpenCvStatus());
+
+  const previewUrl = useObjectUrl(previewBlob ?? page.originalBlob);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return subscribeOpenCvStatus(setOpenCvStatus);
+  }, []);
+
+  // Re-render pratinjau non-destructive setiap kali beralih ke tab Filter atau parameter berubah.
+  useEffect(() => {
+    if (tab !== 'filter') return;
+    let cancelled = false;
+    const reqId = ++renderCounterRef.current;
+
+    const activeQuad = hasCustomCrop ? draftQuad : null;
+    if (!activeQuad && draftRotation === 0 && draftFilter === 'original') {
+      setPreviewBlob(null);
+      setIsRendering(false);
+      return;
+    }
+
+    setIsRendering(true);
+    setErrorMessage(null);
+
+    processPageNonDestructive(page.originalBlob, {
+      cropQuad: activeQuad,
+      rotation: draftRotation,
+      filter: draftFilter,
+      quality: 0.88,
+    })
+      .then((blob) => {
+        if (!cancelled && reqId === renderCounterRef.current) {
+          setPreviewBlob(blob);
+          if (
+            activeQuad ||
+            draftFilter === 'magic-color' ||
+            draftFilter === 'bw-clean'
+          ) {
+            onOpenCvUsedRef.current?.();
+          }
+        }
+      })
+      .catch((error) => {
+        if (!cancelled && reqId === renderCounterRef.current) {
+          setErrorMessage(
+            error instanceof Error ? error.message : 'Gagal memproses tampilan halaman.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled && reqId === renderCounterRef.current) {
+          setIsRendering(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [draftFilter, draftQuad, draftRotation, hasCustomCrop, page.originalBlob, tab]);
+
+  const handleAutoDetect = useCallback(async () => {
+    setIsDetecting(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const result = await detectDocumentQuad(page.originalBlob);
+      setDraftQuad(result.quad);
+      setHasCustomCrop(true);
+      onOpenCvUsedRef.current?.();
+      setStatusMessage(
+        result.detected
+          ? '4 sudut kertas berhasil terdeteksi. Geser titik bila perlu.'
+          : 'Tepi kertas belum jelas. Menampilkan bingkai bantu 8%, silakan sesuaikan manual.',
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Gagal mendeteksi sudut dokumen.',
+      );
+    } finally {
+      setIsDetecting(false);
+    }
+  }, [page.originalBlob]);
+
+  // Jalankan deteksi 4 sudut otomatis saat dibuka langsung setelah foto kamera.
+  useEffect(() => {
+    if (autoDetectOnMount && !didAutoDetectRef.current && page.cropQuad === null) {
+      didAutoDetectRef.current = true;
+      void handleAutoDetect();
+    }
+  }, [autoDetectOnMount, handleAutoDetect, page.cropQuad]);
+
+  const handleApplyAll = async () => {
+    if (!onApplyFilterToAll) return;
+    setIsApplyingAll(true);
+    setApplyAllProgress({ done: 0, total: totalPages });
+    setErrorMessage(null);
+    try {
+      const activeQuad = hasCustomCrop ? draftQuad : null;
+      const ok = await onApplyFilterToAll(
+        draftFilter,
+        {
+          cropQuad: activeQuad,
+          rotation: draftRotation,
+          processedBlob: previewBlob && !isRendering ? previewBlob : null,
+        },
+        (done, total) => setApplyAllProgress({ done, total }),
+      );
+      if (
+        draftFilter === 'magic-color' ||
+        draftFilter === 'bw-clean' ||
+        activeQuad !== null
+      ) {
+        onOpenCvUsedRef.current?.();
+      }
+      if (ok) {
+        dialogRef.current?.close();
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menerapkan filter ke semua halaman.',
+      );
+    } finally {
+      setIsApplyingAll(false);
+    }
+  };
+
+  const handleResetFull = () => {
+    setDraftQuad(FULL_FRAME_QUAD);
+    setHasCustomCrop(false);
+    setStatusMessage('Area crop dikembalikan ke gambar penuh.');
+    setErrorMessage(null);
+  };
+
+  const handleRotate = (delta: 90 | 270) => {
+    setDraftRotation((prev) => ((prev + delta) % 360) as PageRotation);
+  };
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      const activeQuad = hasCustomCrop ? draftQuad : null;
+      const needsProcessing =
+        activeQuad !== null || draftRotation !== 0 || draftFilter !== 'original';
+
+      let finalBlob: Blob | null = null;
+      if (needsProcessing) {
+        if (tab === 'filter' && previewBlob && !isRendering) {
+          finalBlob = previewBlob;
+        } else {
+          finalBlob = await processPageNonDestructive(page.originalBlob, {
+            cropQuad: activeQuad,
+            rotation: draftRotation,
+            filter: draftFilter,
+            quality: 0.9,
+          });
+          if (
+            activeQuad ||
+            draftFilter === 'magic-color' ||
+            draftFilter === 'bw-clean'
+          ) {
+            onOpenCvUsed?.();
+          }
+        }
+      }
+
+      const ok = await onSave({
+        cropQuad: activeQuad,
+        rotation: draftRotation,
+        filter: draftFilter,
+        processedBlob: finalBlob,
+      });
+      if (ok) {
+        dialogRef.current?.close();
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Gagal menyimpan hasil penyuntingan.',
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="editor-modal-title"
+      onClose={onClose}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-slate-950 p-0 text-white open:flex"
+    >
+      {/* Top editor bar */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2 sm:px-5">
+        <button
+          type="button"
+          onClick={() => dialogRef.current?.close()}
+          disabled={isSaving}
+          aria-label="Tutup editor tanpa menyimpan"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+
+        <div className="flex min-w-0 items-center gap-3">
+          <h1 id="editor-modal-title" className="truncate text-sm font-bold sm:text-base">
+            Edit Halaman {pageNumber}
+          </h1>
+
+          <div
+            role="tablist"
+            aria-label="Mode editor halaman"
+            className="flex rounded-lg bg-slate-800 p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'crop'}
+              onClick={() => setTab('crop')}
+              className={[
+                'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:text-sm',
+                tab === 'crop'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-300 hover:text-white',
+              ].join(' ')}
+            >
+              <Crop className="h-4 w-4" aria-hidden="true" />
+              Crop
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'filter'}
+              onClick={() => setTab('filter')}
+              className={[
+                'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:text-sm',
+                tab === 'filter'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-300 hover:text-white',
+              ].join(' ')}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Filter
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={isSaving || isRendering || isDetecting || isApplyingAll}
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-sm font-semibold text-white transition hover:bg-teal-500 active:bg-teal-700 disabled:opacity-50"
+        >
+          {isSaving ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Check className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>Simpan</span>
+        </button>
+      </header>
+
+      {/* Main canvas area */}
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-slate-950">
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mx-3 mt-3 max-w-xl rounded-lg border border-red-400 bg-red-950/90 px-3.5 py-2 text-xs font-medium text-red-100"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        {statusMessage && !errorMessage && tab === 'crop' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-3 mt-3 max-w-xl rounded-lg border border-teal-500/60 bg-teal-950/80 px-3.5 py-2 text-xs font-medium text-teal-100"
+          >
+            {statusMessage}
+          </div>
+        )}
+
+        {tab === 'crop' ? (
+          <CropOverlay
+            originalBlob={page.originalBlob}
+            quad={draftQuad}
+            disabled={isDetecting || isSaving}
+            onChange={(nextQuad) => {
+              setDraftQuad(nextQuad);
+              setHasCustomCrop(true);
+              setStatusMessage(null);
+            }}
+          />
+        ) : (
+          <div className="relative flex h-full w-full items-center justify-center overflow-auto p-3 sm:p-6">
+            {previewUrl ? (
+              <img
+                src={previewUrl}
+                alt={`Pratinjau filter halaman ${pageNumber}`}
+                className="max-h-[60vh] max-w-full rounded-sm object-contain shadow-lg sm:max-h-[68vh]"
+              />
+            ) : (
+              <div className="h-64 w-48 animate-pulse rounded bg-slate-800" />
+            )}
+
+            {isRendering && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/60"
+              >
+                <Loader2 className="h-8 w-8 animate-spin text-teal-400" aria-hidden="true" />
+                <span className="text-sm font-medium text-white">
+                  {openCvStatus === 'loading'
+                    ? 'Menyiapkan mesin pemindai...'
+                    : 'Menerapkan filter...'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom controls */}
+      <footer className="shrink-0 border-t border-slate-800 bg-white px-3 pt-3 text-slate-900 pb-safe sm:px-5">
+        <div className="mx-auto max-w-4xl space-y-2.5">
+          {tab === 'crop' ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAutoDetect}
+                  disabled={isDetecting || isSaving}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+                >
+                  {isDetecting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ScanLine className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {isDetecting && openCvStatus === 'loading'
+                    ? 'Menyiapkan mesin...'
+                    : 'Deteksi Otomatis'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetFull}
+                  disabled={isDetecting || isSaving}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:opacity-60"
+                >
+                  Reset Penuh
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTab('filter')}
+                disabled={isDetecting || isSaving}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-4 text-sm font-semibold text-teal-900 hover:bg-teal-100"
+              >
+                Lihat Hasil Warp
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Preset Filter (Non-Destructive)
+                  </span>
+                  {totalPages > 1 && onApplyFilterToAll && (
+                    <button
+                      type="button"
+                      onClick={handleApplyAll}
+                      disabled={isRendering || isSaving || isApplyingAll}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 text-xs font-semibold text-teal-900 transition hover:bg-teal-100 disabled:opacity-50"
+                    >
+                      {isApplyingAll ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          Menerapkan {applyAllProgress.done}/{applyAllProgress.total}...
+                        </>
+                      ) : (
+                        <>
+                          <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                          Terapkan ke Semua ({totalPages} Hal.)
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleRotate(270)}
+                    disabled={isRendering || isSaving || isApplyingAll}
+                    aria-label="Putar 90 derajat ke kiri"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRotate(90)}
+                    disabled={isRendering || isSaving || isApplyingAll}
+                    aria-label="Putar 90 derajat ke kanan"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    <RotateCw className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <FilterBar
+                activeFilter={draftFilter}
+                onSelectFilter={setDraftFilter}
+                isProcessing={isRendering || isSaving || isApplyingAll}
+                openCvStatus={openCvStatus}
+              />
+            </>
+          )}
+        </div>
+      </footer>
+    </dialog>
+  );
+}
