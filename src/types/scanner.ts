@@ -5,7 +5,24 @@ export type FilterMode =
   | 'magic-color'
   | 'bw-clean';
 
-export type PaperSize = 'a4' | 'auto-fit';
+export type PaperSize = 'a4' | 'auto-fit' | 'ktp-a4';
+
+export interface SignaturePlacement {
+  id: string;
+  signatureDataUrl: string;
+  x: number; // pusat ternormalisasi 0..1
+  y: number; // pusat ternormalisasi 0..1
+  width: number; // lebar ternormalisasi 0.08..0.9
+  aspectRatio: number; // width / height
+}
+
+export interface SavedSignature {
+  id: string;
+  name: string;
+  dataUrl: string;
+  aspectRatio: number;
+  createdAt: number;
+}
 
 export interface Point {
   x: number; // Nilai ternormalisasi 0.0 sampai 1.0 relatif terhadap lebar gambar
@@ -27,6 +44,7 @@ export interface ScannedPage {
   rotation: 0 | 90 | 180 | 270;
   filter: FilterMode;
   cropQuad: CropQuad | null;
+  signatures?: SignaturePlacement[];
   createdAt: number;
 }
 
@@ -42,6 +60,7 @@ export interface PdfExportOptions {
   fileName: string;
   paperSize: PaperSize;
   jpegQuality: number; // 0.6 (Ringan), 0.8 (Standar), 0.92 (Tinggi)
+  maxFileSizeBytes?: number | null;
 }
 
 export type PageRotation = 0 | 90 | 180 | 270;

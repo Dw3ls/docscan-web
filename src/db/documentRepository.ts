@@ -1,5 +1,5 @@
 import Dexie from 'dexie';
-import type { DocumentSummary, StoredPage } from '../types/scanner';
+import type { DocumentSummary, SavedSignature, StoredPage } from '../types/scanner';
 import { generateId } from '../utils/fileName';
 import { db } from './database';
 
@@ -142,7 +142,10 @@ export async function appendPagesToDocument(
 export async function updateStoredPage(
   documentId: string,
   pageId: string,
-  updates: Pick<StoredPage, 'processedBlob' | 'thumbnailBlob' | 'rotation' | 'filter' | 'cropQuad'>,
+  updates: Pick<
+    StoredPage,
+    'processedBlob' | 'thumbnailBlob' | 'rotation' | 'filter' | 'cropQuad' | 'signatures'
+  >,
 ): Promise<{ summary: DocumentSummary; page: StoredPage }> {
   const now = Date.now();
   return db.transaction('rw', db.documents, db.pages, async () => {
@@ -236,6 +239,46 @@ export async function deleteDocumentPage(
     const summary = await syncDocumentMetadata(documentId, now);
     return { summary, deletedPage: target, remainingPages: remaining };
   });
+}
+
+export async function deleteMultipleDocumentPages(
+  documentId: string,
+  pageIds: string[],
+): Promise<{ summary: DocumentSummary; remainingPages: StoredPage[] }> {
+  const idSet = new Set(pageIds);
+  const now = Date.now();
+  return db.transaction('rw', db.documents, db.pages, async () => {
+    const existing = await db.pages.where('documentId').equals(documentId).toArray();
+    existing.sort((a, b) => a.order - b.order);
+
+    const toDelete = existing.filter((p) => idSet.has(p.id)).map((p) => p.id);
+    if (toDelete.length > 0) {
+      await db.pages.bulkDelete(toDelete);
+    }
+
+    const remaining = existing
+      .filter((p) => !idSet.has(p.id))
+      .map((p, idx) => ({ ...p, order: idx }));
+
+    if (remaining.length > 0) {
+      await db.pages.bulkPut(remaining);
+    }
+
+    const summary = await syncDocumentMetadata(documentId, now);
+    return { summary, remainingPages: remaining };
+  });
+}
+
+export async function listSavedSignatures(): Promise<SavedSignature[]> {
+  return db.signatures.orderBy('createdAt').reverse().toArray();
+}
+
+export async function saveSignatureItem(signature: SavedSignature): Promise<void> {
+  await db.signatures.put(signature);
+}
+
+export async function deleteSignatureItem(signatureId: string): Promise<void> {
+  await db.signatures.delete(signatureId);
 }
 
 export async function restoreDeletedPage(

@@ -1,8 +1,10 @@
 import {
   Check,
   Crop,
+  FileText,
   Layers,
   Loader2,
+  PenTool,
   RotateCcw,
   RotateCw,
   ScanLine,
@@ -11,7 +13,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
-import { processPageNonDestructive } from '../services/imageProcessor';
+import {
+  compositeSignaturesOnBlob,
+  processPageNonDestructive,
+} from '../services/imageProcessor';
 import {
   detectDocumentQuad,
   getOpenCvStatus,
@@ -24,12 +29,14 @@ import {
   type CropQuad,
   type FilterMode,
   type PageRotation,
+  type SignaturePlacement,
   type StoredPage,
 } from '../types/scanner';
 import { CropOverlay } from './CropOverlay';
 import { FilterBar } from './FilterBar';
+import { useSignatureTabPanel } from './SignatureTabPanel';
 
-type EditorTab = 'crop' | 'filter';
+type EditorTab = 'crop' | 'filter' | 'signature';
 
 interface PageEditorModalProps {
   page: StoredPage;
@@ -38,10 +45,12 @@ interface PageEditorModalProps {
   initialTab?: EditorTab;
   autoDetectOnMount?: boolean;
   onClose: () => void;
+  onOpenOcr?: () => void;
   onSave: (edits: {
     cropQuad: CropQuad | null;
     rotation: PageRotation;
     filter: FilterMode;
+    signatures: SignaturePlacement[];
     processedBlob: Blob | null;
   }) => Promise<boolean>;
   onApplyFilterToAll?: (
@@ -49,6 +58,7 @@ interface PageEditorModalProps {
     currentEdits: {
       cropQuad: CropQuad | null;
       rotation: PageRotation;
+      signatures: SignaturePlacement[];
       processedBlob: Blob | null;
     },
     onProgress: (done: number, total: number) => void,
@@ -62,6 +72,7 @@ export function PageEditorModal({
   initialTab = 'filter',
   autoDetectOnMount = false,
   onClose,
+  onOpenOcr,
   onSave,
   onApplyFilterToAll,
 }: PageEditorModalProps) {
@@ -74,8 +85,13 @@ export function PageEditorModal({
   const [hasCustomCrop, setHasCustomCrop] = useState<boolean>(page.cropQuad !== null);
   const [draftRotation, setDraftRotation] = useState<PageRotation>(page.rotation);
   const [draftFilter, setDraftFilter] = useState<FilterMode>(page.filter);
+  const [draftSignatures, setDraftSignatures] = useState<SignaturePlacement[]>(
+    page.signatures ?? [],
+  );
 
-  const [previewBlob, setPreviewBlob] = useState<Blob | null>(page.processedBlob);
+  // Blob dasar tanpa tanda tangan (untuk latar tab Tanda Tangan & pratinjau cepat).
+  const [baseProcessedBlob, setBaseProcessedBlob] = useState<Blob | null>(page.processedBlob);
+  const [finalPreviewBlob, setFinalPreviewBlob] = useState<Blob | null>(page.processedBlob);
   const [isRendering, setIsRendering] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -85,7 +101,13 @@ export function PageEditorModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [openCvStatus, setOpenCvStatus] = useState<OpenCvStatus>(getOpenCvStatus());
 
-  const previewUrl = useObjectUrl(previewBlob ?? page.originalBlob);
+  const previewUrl = useObjectUrl(finalPreviewBlob ?? page.originalBlob);
+
+  const signaturePanel = useSignatureTabPanel({
+    basePreviewBlob: baseProcessedBlob ?? page.originalBlob,
+    placements: draftSignatures,
+    onChange: setDraftSignatures,
+  });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -95,17 +117,42 @@ export function PageEditorModal({
     return subscribeOpenCvStatus(setOpenCvStatus);
   }, []);
 
-  // Re-render pratinjau non-destructive setiap kali beralih ke tab Filter atau parameter berubah.
+  // Render dasar non-destructive (crop + rotation + filter) setiap kali parameter berubah.
   useEffect(() => {
-    if (tab !== 'filter') return;
+    if (tab === 'crop') return;
     let cancelled = false;
     const reqId = ++renderCounterRef.current;
 
     const activeQuad = hasCustomCrop ? draftQuad : null;
     if (!activeQuad && draftRotation === 0 && draftFilter === 'original') {
-      setPreviewBlob(null);
-      setIsRendering(false);
-      return;
+      setBaseProcessedBlob(null);
+      if (draftSignatures.length === 0) {
+        setFinalPreviewBlob(null);
+        setIsRendering(false);
+        return;
+      }
+      setIsRendering(true);
+      compositeSignaturesOnBlob(page.originalBlob, draftSignatures, 0.88)
+        .then((blob) => {
+          if (!cancelled && reqId === renderCounterRef.current) {
+            setFinalPreviewBlob(blob);
+          }
+        })
+        .catch((error) => {
+          if (!cancelled && reqId === renderCounterRef.current) {
+            setErrorMessage(
+              error instanceof Error ? error.message : 'Gagal menampilkan tanda tangan.',
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled && reqId === renderCounterRef.current) {
+            setIsRendering(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
     }
 
     setIsRendering(true);
@@ -117,9 +164,16 @@ export function PageEditorModal({
       filter: draftFilter,
       quality: 0.88,
     })
-      .then((blob) => {
-        if (!cancelled && reqId === renderCounterRef.current) {
-          setPreviewBlob(blob);
+      .then(async (baseBlob) => {
+        if (cancelled || reqId !== renderCounterRef.current) return;
+        setBaseProcessedBlob(baseBlob);
+        if (tab === 'signature' || draftSignatures.length === 0) {
+          setFinalPreviewBlob(baseBlob);
+        } else {
+          const composited = await compositeSignaturesOnBlob(baseBlob, draftSignatures, 0.88);
+          if (!cancelled && reqId === renderCounterRef.current) {
+            setFinalPreviewBlob(composited);
+          }
         }
       })
       .catch((error) => {
@@ -138,7 +192,7 @@ export function PageEditorModal({
     return () => {
       cancelled = true;
     };
-  }, [draftFilter, draftQuad, draftRotation, hasCustomCrop, page.originalBlob, tab]);
+  }, [draftFilter, draftQuad, draftRotation, draftSignatures, hasCustomCrop, page.originalBlob, tab]);
 
   const handleAutoDetect = useCallback(async () => {
     setIsDetecting(true);
@@ -162,7 +216,6 @@ export function PageEditorModal({
     }
   }, [page.originalBlob]);
 
-  // Jalankan deteksi 4 sudut otomatis saat dibuka langsung setelah foto kamera.
   useEffect(() => {
     if (autoDetectOnMount && !didAutoDetectRef.current && page.cropQuad === null) {
       didAutoDetectRef.current = true;
@@ -182,7 +235,8 @@ export function PageEditorModal({
         {
           cropQuad: activeQuad,
           rotation: draftRotation,
-          processedBlob: previewBlob && !isRendering ? previewBlob : null,
+          signatures: draftSignatures,
+          processedBlob: null,
         },
         (done, total) => setApplyAllProgress({ done, total }),
       );
@@ -217,17 +271,21 @@ export function PageEditorModal({
     try {
       const activeQuad = hasCustomCrop ? draftQuad : null;
       const needsProcessing =
-        activeQuad !== null || draftRotation !== 0 || draftFilter !== 'original';
+        activeQuad !== null ||
+        draftRotation !== 0 ||
+        draftFilter !== 'original' ||
+        draftSignatures.length > 0;
 
       let finalBlob: Blob | null = null;
       if (needsProcessing) {
-        if (tab === 'filter' && previewBlob && !isRendering) {
-          finalBlob = previewBlob;
+        if (tab === 'filter' && finalPreviewBlob && !isRendering) {
+          finalBlob = finalPreviewBlob;
         } else {
           finalBlob = await processPageNonDestructive(page.originalBlob, {
             cropQuad: activeQuad,
             rotation: draftRotation,
             filter: draftFilter,
+            signatures: draftSignatures,
             quality: 0.9,
           });
         }
@@ -237,6 +295,7 @@ export function PageEditorModal({
         cropQuad: activeQuad,
         rotation: draftRotation,
         filter: draftFilter,
+        signatures: draftSignatures,
         processedBlob: finalBlob,
       });
       if (ok) {
@@ -258,77 +317,99 @@ export function PageEditorModal({
       onClose={onClose}
       className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-slate-950 p-0 text-white open:flex"
     >
-      {/* Top editor bar */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2 sm:px-5">
-        <button
-          type="button"
-          onClick={() => dialogRef.current?.close()}
-          disabled={isSaving}
-          aria-label="Tutup editor tanpa menyimpan"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
-        >
-          <X className="h-5 w-5" aria-hidden="true" />
-        </button>
-
-        <div className="flex min-w-0 items-center gap-3">
-          <h1 id="editor-modal-title" className="truncate text-sm font-bold sm:text-base">
-            Edit Halaman {pageNumber}
-          </h1>
-
-          <div
-            role="tablist"
-            aria-label="Mode editor halaman"
-            className="flex rounded-lg bg-slate-800 p-0.5"
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2 sm:px-5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+            disabled={isSaving}
+            aria-label="Tutup editor tanpa menyimpan"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'crop'}
-              onClick={() => setTab('crop')}
-              className={[
-                'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:text-sm',
-                tab === 'crop'
-                  ? 'bg-teal-600 text-white'
-                  : 'text-slate-300 hover:text-white',
-              ].join(' ')}
-            >
-              <Crop className="h-4 w-4" aria-hidden="true" />
-              Crop
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'filter'}
-              onClick={() => setTab('filter')}
-              className={[
-                'inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:text-sm',
-                tab === 'filter'
-                  ? 'bg-teal-600 text-white'
-                  : 'text-slate-300 hover:text-white',
-              ].join(' ')}
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              Filter
-            </button>
-          </div>
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <h1 id="editor-modal-title" className="truncate text-sm font-bold sm:text-base">
+            Hal. {pageNumber}
+          </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={isSaving || isRendering || isDetecting || isApplyingAll}
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-sm font-semibold text-white transition hover:bg-teal-500 active:bg-teal-700 disabled:opacity-50"
+        <div
+          role="tablist"
+          aria-label="Mode editor halaman"
+          className="order-3 flex w-full justify-center rounded-lg bg-slate-800 p-0.5 sm:order-2 sm:w-auto"
         >
-          {isSaving ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Check className="h-4 w-4" aria-hidden="true" />
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'crop'}
+            onClick={() => setTab('crop')}
+            className={[
+              'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:flex-initial sm:text-sm',
+              tab === 'crop' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white',
+            ].join(' ')}
+          >
+            <Crop className="h-4 w-4" aria-hidden="true" />
+            Crop
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'filter'}
+            onClick={() => setTab('filter')}
+            className={[
+              'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:flex-initial sm:text-sm',
+              tab === 'filter' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white',
+            ].join(' ')}
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            Filter
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'signature'}
+            onClick={() => setTab('signature')}
+            className={[
+              'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition sm:flex-initial sm:text-sm',
+              tab === 'signature'
+                ? 'bg-teal-600 text-white'
+                : 'text-slate-300 hover:text-white',
+            ].join(' ')}
+          >
+            <PenTool className="h-4 w-4" aria-hidden="true" />
+            TTD
+          </button>
+        </div>
+
+        <div className="order-2 flex items-center gap-1.5 sm:order-3">
+          {onOpenOcr && (
+            <button
+              type="button"
+              onClick={onOpenOcr}
+              disabled={isSaving}
+              aria-label="Ekstrak teks OCR halaman ini"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 sm:text-sm"
+            >
+              <FileText className="h-4 w-4 text-teal-400" aria-hidden="true" />
+              <span className="hidden sm:inline">OCR</span>
+            </button>
           )}
-          <span>Simpan</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={isSaving || isRendering || isDetecting || isApplyingAll}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-sm font-semibold text-white transition hover:bg-teal-500 active:bg-teal-700 disabled:opacity-50"
+          >
+            {isSaving ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Check className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>Simpan</span>
+          </button>
+        </div>
       </header>
 
-      {/* Main canvas area */}
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-slate-950">
         {errorMessage && (
           <div
@@ -360,6 +441,8 @@ export function PageEditorModal({
               setStatusMessage(null);
             }}
           />
+        ) : tab === 'signature' ? (
+          signaturePanel.preview
         ) : (
           <div className="relative flex h-full w-full items-center justify-center overflow-auto p-3 sm:p-6">
             {previewUrl ? (
@@ -390,7 +473,6 @@ export function PageEditorModal({
         )}
       </div>
 
-      {/* Bottom controls */}
       <footer className="shrink-0 border-t border-slate-800 bg-white px-3 pt-3 text-slate-900 pb-safe sm:px-5">
         <div className="mx-auto max-w-4xl space-y-2.5">
           {tab === 'crop' ? (
@@ -398,7 +480,7 @@ export function PageEditorModal({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleAutoDetect}
+                  onClick={() => void handleAutoDetect()}
                   disabled={isDetecting || isSaving}
                   className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
                 >
@@ -431,6 +513,8 @@ export function PageEditorModal({
                 Lihat Hasil Warp
               </button>
             </div>
+          ) : tab === 'signature' ? (
+            signaturePanel.controls
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -441,7 +525,7 @@ export function PageEditorModal({
                   {totalPages > 1 && onApplyFilterToAll && (
                     <button
                       type="button"
-                      onClick={handleApplyAll}
+                      onClick={() => void handleApplyAll()}
                       disabled={isRendering || isSaving || isApplyingAll}
                       className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 text-xs font-semibold text-teal-900 transition hover:bg-teal-100 disabled:opacity-50"
                     >

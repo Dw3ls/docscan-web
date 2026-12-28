@@ -6,7 +6,8 @@ interface BottomActionBarProps {
   isBusy: boolean;
   cameraInputRef: RefObject<HTMLInputElement | null>;
   galleryInputRef: RefObject<HTMLInputElement | null>;
-  onFilesSelected: (files: FileList, source: 'camera' | 'gallery') => void;
+  pdfInputRef: RefObject<HTMLInputElement | null>;
+  onFilesSelected: (files: FileList, source: 'camera' | 'gallery' | 'pdf') => void;
   onOpenAddPage: () => void;
   onOpenExport: () => void;
 }
@@ -16,13 +17,14 @@ export function BottomActionBar({
   isBusy,
   cameraInputRef,
   galleryInputRef,
+  pdfInputRef,
   onFilesSelected,
   onOpenAddPage,
   onOpenExport,
 }: BottomActionBarProps) {
   const handleInputChange = (
     event: React.ChangeEvent<HTMLInputElement>,
-    source: 'camera' | 'gallery',
+    source: 'camera' | 'gallery' | 'pdf',
   ) => {
     const { files } = event.target;
     if (files && files.length > 0) {
@@ -51,6 +53,16 @@ export function BottomActionBar({
         onChange={(e) => handleInputChange(e, 'gallery')}
         className="sr-only"
         aria-label="Input unggah banyak gambar dari galeri"
+        tabIndex={-1}
+      />
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        onChange={(e) => handleInputChange(e, 'pdf')}
+        className="sr-only"
+        aria-label="Input impor file PDF"
         tabIndex={-1}
       />
 

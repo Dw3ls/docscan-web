@@ -1,12 +1,17 @@
 import {
+  Download,
   FilePlus2,
   FileText,
+  Loader2,
   Pencil,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
+import { createBackupArchive, restoreBackupArchive } from '../services/backupService';
+import { downloadBlobFile } from '../services/imageExportService';
 import type { DocumentSummary } from '../types/scanner';
 import { formatRelativeDate } from '../utils/fileName';
 import { ImageSourcePickerModal } from './ImageSourcePickerModal';
@@ -97,11 +102,7 @@ function DocumentLibraryCard({
             />
           </form>
         ) : (
-          <button
-            type="button"
-            onClick={() => onOpen(doc.id)}
-            className="min-w-0 text-left"
-          >
+          <button type="button" onClick={() => onOpen(doc.id)} className="min-w-0 text-left">
             <h3 className="truncate text-sm font-bold text-slate-900 sm:text-base">{doc.title}</h3>
             <p className="mt-0.5 text-xs text-slate-600">
               Diperbarui {formatRelativeDate(doc.updatedAt)}
@@ -138,10 +139,12 @@ interface DocumentLibraryViewProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   isLoading: boolean;
-  onQuickScanFiles: (files: FileList, source: 'camera' | 'gallery') => void;
+  onOpenLiveCamera: () => void;
+  onQuickScanFiles: (files: FileList, source: 'camera' | 'gallery' | 'pdf') => void;
   onOpenDocument: (documentId: string) => void;
   onRenameDocument: (documentId: string, title: string) => void;
   onDeleteDocument: (documentId: string) => void;
+  onDocumentsRestored: () => void;
 }
 
 export function DocumentLibraryView({
@@ -150,16 +153,25 @@ export function DocumentLibraryView({
   searchQuery,
   onSearchChange,
   isLoading,
+  onOpenLiveCamera,
   onQuickScanFiles,
   onOpenDocument,
   onRenameDocument,
   onDeleteDocument,
+  onDocumentsRestored,
 }: DocumentLibraryViewProps) {
   const [pendingDelete, setPendingDelete] = useState<DocumentSummary | null>(null);
   const [isSourcePickerOpen, setIsSourcePickerOpen] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+  const [isBackupBusy, setIsBackupBusy] = useState(false);
+
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const dialog = deleteDialogRef.current;
@@ -171,19 +183,60 @@ export function DocumentLibraryView({
     }
   }, [pendingDelete]);
 
-  const openSourcePicker = () => {
-    setIsSourcePickerOpen(true);
-  };
-
   const handleQuickInput = (
     event: React.ChangeEvent<HTMLInputElement>,
-    source: 'camera' | 'gallery',
+    source: 'camera' | 'gallery' | 'pdf',
   ) => {
     const { files } = event.target;
     if (files && files.length > 0) {
       onQuickScanFiles(files, source);
     }
     event.target.value = '';
+  };
+
+  const handleBackup = async () => {
+    setIsBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const result = await createBackupArchive();
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      downloadBlobFile(result.blob, `DocScan_Backup_${stamp}.zip`);
+      setBackupStatus({
+        kind: 'ok',
+        text: `Cadangan selesai (${result.docCount} dokumen, ${result.pageCount} halaman).`,
+      });
+    } catch (error) {
+      setBackupStatus({
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'Gagal membuat file cadangan.',
+      });
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  const handleRestoreFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setIsBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const result = await restoreBackupArchive(file);
+      onDocumentsRestored();
+      setBackupStatus({
+        kind: 'ok',
+        text: `Berhasil memulihkan ${result.importedDocs} dokumen (${result.importedPages} halaman).`,
+      });
+    } catch (error) {
+      setBackupStatus({
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'Gagal memulihkan file cadangan.',
+      });
+    } finally {
+      setIsBackupBusy(false);
+    }
   };
 
   return (
@@ -211,7 +264,7 @@ export function DocumentLibraryView({
           {totalDocuments > 0 && (
             <button
               type="button"
-              onClick={openSourcePicker}
+              onClick={() => setIsSourcePickerOpen(true)}
               className="hidden min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900 sm:inline-flex"
             >
               <FilePlus2 className="h-4 w-4" aria-hidden="true" />
@@ -222,6 +275,20 @@ export function DocumentLibraryView({
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+        {backupStatus && (
+          <div
+            role={backupStatus.kind === 'err' ? 'alert' : 'status'}
+            className={[
+              'rounded-xl border px-4 py-2.5 text-sm font-medium',
+              backupStatus.kind === 'err'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-teal-200 bg-teal-50 text-teal-950',
+            ].join(' ')}
+          >
+            {backupStatus.text}
+          </div>
+        )}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1 sm:max-w-sm">
             <label htmlFor="search-documents" className="sr-only">
@@ -241,9 +308,35 @@ export function DocumentLibraryView({
             />
           </div>
 
-          <p className="text-xs font-semibold text-slate-600 sm:text-sm">
-            {totalDocuments} dokumen tersimpan lokal
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-xs font-semibold text-slate-600 sm:text-sm">
+              {totalDocuments} dokumen
+            </span>
+            {totalDocuments > 0 && (
+              <button
+                type="button"
+                disabled={isBackupBusy}
+                onClick={() => void handleBackup()}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isBackupBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-teal-700" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                )}
+                Cadangkan
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isBackupBusy}
+              onClick={() => restoreInputRef.current?.click()}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Upload className="h-4 w-4 text-teal-700" aria-hidden="true" />
+              Pulihkan
+            </button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -272,9 +365,7 @@ export function DocumentLibraryView({
           </section>
         ) : searchQuery.trim() ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-12 text-center">
-            <p className="text-base font-semibold text-slate-900">
-              Dokumen tidak ditemukan
-            </p>
+            <p className="text-base font-semibold text-slate-900">Dokumen tidak ditemukan</p>
             <p className="mt-1 text-sm text-slate-600">
               Tidak ada dokumen yang cocok dengan pencarian &ldquo;{searchQuery}&rdquo;.
             </p>
@@ -292,7 +383,7 @@ export function DocumentLibraryView({
             <div className="mt-6 flex justify-center">
               <button
                 type="button"
-                onClick={openSourcePicker}
+                onClick={() => setIsSourcePickerOpen(true)}
                 className="inline-flex min-h-12 w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-teal-700 px-6 py-3 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900 sm:w-auto"
               >
                 <FilePlus2 className="h-5 w-5" aria-hidden="true" />
@@ -303,7 +394,6 @@ export function DocumentLibraryView({
         )}
       </main>
 
-      {/* Hidden inputs di luar sm:hidden agar selalu konsisten di mobile dan desktop */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -324,14 +414,32 @@ export function DocumentLibraryView({
         aria-label="Input galeri cepat"
         tabIndex={-1}
       />
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        onChange={(e) => handleQuickInput(e, 'pdf')}
+        className="sr-only"
+        aria-label="Input impor file PDF"
+        tabIndex={-1}
+      />
+      <input
+        ref={restoreInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        onChange={(e) => void handleRestoreFile(e)}
+        className="sr-only"
+        aria-label="Input file cadangan ZIP"
+        tabIndex={-1}
+      />
 
-      {/* Bottom action bar tunggal di mobile saat sudah ada dokumen */}
       {totalDocuments > 0 && (
         <div className="sticky bottom-0 z-20 border-t border-slate-200 bg-white pb-safe sm:hidden">
           <div className="px-3 pt-2.5">
             <button
               type="button"
-              onClick={openSourcePicker}
+              onClick={() => setIsSourcePickerOpen(true)}
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900"
             >
               <FilePlus2 className="h-5 w-5" aria-hidden="true" />
@@ -346,8 +454,10 @@ export function DocumentLibraryView({
         title="Buat PDF Baru"
         subtitle="Pilih sumber gambar dokumen"
         onClose={() => setIsSourcePickerOpen(false)}
+        onSelectLiveCamera={onOpenLiveCamera}
         onSelectGallery={() => galleryInputRef.current?.click()}
-        onSelectCamera={() => cameraInputRef.current?.click()}
+        onSelectPdfImport={() => pdfInputRef.current?.click()}
+        onSelectNativeCamera={() => cameraInputRef.current?.click()}
       />
 
       <dialog

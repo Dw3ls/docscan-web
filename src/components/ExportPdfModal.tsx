@@ -4,12 +4,18 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  Image as ImageIcon,
   Loader2,
   Share2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
+import {
+  downloadBlobFile,
+  exportPagesZip,
+  exportSinglePageJpg,
+} from '../services/imageExportService';
 import {
   canSharePdf,
   downloadPdfBlob,
@@ -29,6 +35,16 @@ const QUALITY_OPTIONS = [
   { value: 0.92, label: 'Tinggi (0.92)', hint: 'Detail teks maksimal' },
 ] as const;
 
+const MAX_SIZE_OPTIONS = [
+  { value: null, label: 'Tanpa Batas' },
+  { value: 2 * 1024 * 1024, label: 'Maks 2 MB' },
+  { value: 1024 * 1024, label: 'Maks 1 MB' },
+  { value: 500 * 1024, label: 'Maks 500 KB' },
+  { value: 300 * 1024, label: 'Maks 300 KB' },
+] as const;
+
+type ExportTab = 'pdf' | 'images';
+
 interface ExportPdfModalProps {
   pages: ScannedPage[];
   documentTitle: string;
@@ -46,9 +62,11 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
     return sanitizePdfFileName(cleanTitle);
   }, [documentTitle]);
 
+  const [exportTab, setExportTab] = useState<ExportTab>('pdf');
   const [fileNameInput, setFileNameInput] = useState(initialName);
   const [paperSize, setPaperSize] = useState<PaperSize>('a4');
   const [jpegQuality, setJpegQuality] = useState<number>(0.8);
+  const [maxFileSizeBytes, setMaxFileSizeBytes] = useState<number | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState({ completed: 0, total: pages.length });
@@ -66,7 +84,6 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
     }
   }, []);
 
-  // Reset hasil PDF lama saat opsi berubah agar ukuran dan pratinjau selalu akurat.
   const invalidateGenerated = () => {
     setGeneratedPdf(null);
     setShowPreview(false);
@@ -79,7 +96,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
     return canSharePdf(generatedPdf.blob, generatedPdf.fileName);
   }, [generatedPdf]);
 
-  const handleGenerate = async () => {
+  const handleGeneratePdf = async () => {
     setIsGenerating(true);
     setErrorMessage(null);
     setShareFeedback(null);
@@ -93,15 +110,38 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
           fileName: finalName,
           paperSize,
           jpegQuality,
+          maxFileSizeBytes,
         },
         (completed, total) => setProgress({ completed, total }),
       );
       setFileNameInput(finalName);
       setGeneratedPdf({ blob, fileName: finalName });
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Gagal membuat file PDF.',
-      );
+      setErrorMessage(error instanceof Error ? error.message : 'Gagal membuat file PDF.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleExportImages = async () => {
+    setIsGenerating(true);
+    setErrorMessage(null);
+    setProgress({ completed: 0, total: pages.length });
+    const baseName = fileNameInput.replace(/\.pdf$/i, '').trim() || 'Scan';
+
+    try {
+      if (pages.length === 1) {
+        const blob = await exportSinglePageJpg(pages[0], jpegQuality);
+        setProgress({ completed: 1, total: 1 });
+        downloadBlobFile(blob, `${baseName}.jpg`);
+      } else {
+        const blob = await exportPagesZip(pages, baseName, jpegQuality, (completed, total) =>
+          setProgress({ completed, total }),
+        );
+        downloadBlobFile(blob, `${baseName}.zip`);
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Gagal mengekspor gambar.');
     } finally {
       setIsGenerating(false);
     }
@@ -122,35 +162,78 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         setShareFeedback('File PDF berhasil dibagikan.');
       }
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Gagal membagikan file PDF.',
-      );
+      setErrorMessage(error instanceof Error ? error.message : 'Gagal membagikan file PDF.');
     }
   };
+
+  const exceedsTarget =
+    Boolean(maxFileSizeBytes && generatedPdf && generatedPdf.blob.size > maxFileSizeBytes);
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="export-pdf-title"
       onClose={onClose}
-      className="m-auto max-h-[92dvh] w-[min(95vw,38rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
+      className="m-auto max-h-[92dvh] w-[min(95vw,40rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <FileDown className="h-5 w-5 text-teal-700" aria-hidden="true" />
           <h1 id="export-pdf-title" className="text-lg font-bold text-slate-900">
-            Ekspor ke PDF
+            Ekspor Dokumen
           </h1>
         </div>
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           disabled={isGenerating}
-          aria-label="Tutup dialog ekspor PDF"
+          aria-label="Tutup dialog ekspor"
           className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
+      </div>
+
+      {/* Mode tab PDF vs Gambar JPG/ZIP */}
+      <div className="border-b border-slate-200 px-5 pt-3">
+        <div role="tablist" aria-label="Format ekspor" className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={exportTab === 'pdf'}
+            onClick={() => {
+              setExportTab('pdf');
+              setErrorMessage(null);
+            }}
+            className={[
+              'inline-flex min-h-11 items-center justify-center gap-2 border-b-2 text-sm font-semibold transition',
+              exportTab === 'pdf'
+                ? 'border-teal-700 text-teal-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900',
+            ].join(' ')}
+          >
+            <FileDown className="h-4 w-4" aria-hidden="true" />
+            File PDF
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={exportTab === 'images'}
+            onClick={() => {
+              setExportTab('images');
+              setErrorMessage(null);
+            }}
+            className={[
+              'inline-flex min-h-11 items-center justify-center gap-2 border-b-2 text-sm font-semibold transition',
+              exportTab === 'images'
+                ? 'border-teal-700 text-teal-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900',
+            ].join(' ')}
+          >
+            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+            {pages.length > 1 ? 'Gambar ZIP' : 'Gambar JPG'}
+          </button>
+        </div>
       </div>
 
       <div className="space-y-4 p-5">
@@ -168,7 +251,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             htmlFor="pdf-filename-input"
             className="mb-1.5 block text-sm font-semibold text-slate-900"
           >
-            Nama File PDF
+            Nama File
           </label>
           <input
             id="pdf-filename-input"
@@ -184,46 +267,95 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
           />
           <p className="mt-1 text-xs text-slate-600">
-            Total {pages.length} halaman akan digabung tanpa watermark.
+            Total {pages.length} halaman tanpa watermark.
           </p>
         </div>
 
-        <fieldset disabled={isGenerating} className="space-y-2">
-          <legend className="text-sm font-semibold text-slate-900">Ukuran Kertas</legend>
-          <div className="grid grid-cols-2 gap-2.5">
-            {(
-              [
-                { value: 'a4', label: 'A4', desc: 'Margin rapi 24 pt' },
-                { value: 'auto-fit', label: 'Auto-Fit', desc: 'Sesuai dimensi foto' },
-              ] as const
-            ).map((opt) => {
-              const selected = paperSize === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => {
-                    setPaperSize(opt.value);
-                    if (generatedPdf) invalidateGenerated();
-                  }}
-                  className={[
-                    'flex min-h-12 flex-col items-start rounded-xl border p-3 text-left transition',
-                    selected
-                      ? 'border-teal-700 bg-teal-50 text-teal-950'
-                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
-                  ].join(' ')}
-                >
-                  <span className="text-sm font-bold">{opt.label}</span>
-                  <span className="text-xs text-slate-600">{opt.desc}</span>
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
+        {exportTab === 'pdf' && (
+          <>
+            <fieldset disabled={isGenerating} className="space-y-2">
+              <legend className="text-sm font-semibold text-slate-900">Tata Letak Kertas</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    { value: 'a4', label: 'A4', desc: 'Margin rapi 24 pt' },
+                    { value: 'auto-fit', label: 'Auto-Fit', desc: 'Sesuai dimensi foto' },
+                    {
+                      value: 'ktp-a4',
+                      label: 'Mode KTP / Kartu',
+                      desc: '2 sisi di 1 halaman A4',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const selected = paperSize === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setPaperSize(opt.value);
+                        if (generatedPdf) invalidateGenerated();
+                      }}
+                      className={[
+                        'flex min-h-12 flex-col items-start rounded-xl border p-3 text-left transition',
+                        selected
+                          ? 'border-teal-700 bg-teal-50 text-teal-950'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                      ].join(' ')}
+                    >
+                      <span className="text-sm font-bold">{opt.label}</span>
+                      <span className="text-xs text-slate-600">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <fieldset disabled={isGenerating} className="space-y-2">
+              <legend className="text-sm font-semibold text-slate-900">
+                Target Ukuran Maksimal PDF
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {MAX_SIZE_OPTIONS.map((opt) => {
+                  const selected = maxFileSizeBytes === opt.value;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setMaxFileSizeBytes(opt.value);
+                        if (generatedPdf) invalidateGenerated();
+                      }}
+                      className={[
+                        'inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold transition',
+                        selected
+                          ? 'border-teal-700 bg-teal-700 text-white'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                      ].join(' ')}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {maxFileSizeBytes !== null && (
+                <p className="text-xs text-slate-600">
+                  Kualitas dan resolusi disesuaikan otomatis agar hasil akhir tidak melebihi batas
+                  yang dipilih.
+                </p>
+              )}
+            </fieldset>
+          </>
+        )}
 
         <fieldset disabled={isGenerating} className="space-y-2">
-          <legend className="text-sm font-semibold text-slate-900">Kualitas Kompresi JPEG</legend>
+          <legend className="text-sm font-semibold text-slate-900">
+            {exportTab === 'pdf' && maxFileSizeBytes !== null
+              ? 'Kualitas Awal JPEG'
+              : 'Kualitas Kompresi JPEG'}
+          </legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {QUALITY_OPTIONS.map((opt) => {
               const selected = jpegQuality === opt.value;
@@ -258,7 +390,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             className="rounded-xl border border-teal-200 bg-teal-50 p-3.5"
           >
             <div className="mb-2 flex items-center justify-between text-sm font-semibold text-teal-950">
-              <span>Menyusun PDF...</span>
+              <span>{exportTab === 'pdf' ? 'Menyusun & mengoptimasi PDF...' : 'Mengemas gambar...'}</span>
               <span>
                 Halaman {progress.completed} / {progress.total}
               </span>
@@ -267,12 +399,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               className="docscan-progress"
               max={Math.max(1, progress.total)}
               value={progress.completed}
-              aria-label="Progres pembuatan PDF"
+              aria-label="Progres ekspor"
             />
           </div>
         )}
 
-        {generatedPdf && (
+        {exportTab === 'pdf' && generatedPdf && (
           <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -281,6 +413,11 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                   {generatedPdf.fileName} &bull; Ukuran:{' '}
                   <strong>{formatBytes(generatedPdf.blob.size)}</strong>
                 </p>
+                {exceedsTarget && (
+                  <p className="mt-1 text-xs font-medium text-amber-800">
+                    Batas kompresi maksimal telah tercapai untuk jumlah halaman ini.
+                  </p>
+                )}
               </div>
 
               <button
@@ -355,7 +492,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         )}
       </div>
 
-      {!generatedPdf && (
+      {(exportTab === 'images' || !generatedPdf) && (
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5">
           <button
             type="button"
@@ -366,24 +503,45 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             Batal
           </button>
 
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={isGenerating || pages.length === 0}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
-          >
-            {isGenerating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Membuat PDF...
-              </>
-            ) : (
-              <>
-                <FileDown className="h-4 w-4" aria-hidden="true" />
-                Buat PDF
-              </>
-            )}
-          </button>
+          {exportTab === 'pdf' ? (
+            <button
+              type="button"
+              onClick={() => void handleGeneratePdf()}
+              disabled={isGenerating || pages.length === 0}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Membuat PDF...
+                </>
+              ) : (
+                <>
+                  <FileDown className="h-4 w-4" aria-hidden="true" />
+                  Buat PDF
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleExportImages()}
+              disabled={isGenerating || pages.length === 0}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Menyiapkan...
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {pages.length > 1 ? `Unduh ZIP (${pages.length} JPG)` : 'Unduh JPG'}
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
     </dialog>

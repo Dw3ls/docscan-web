@@ -1,17 +1,46 @@
-import { AlertCircle, Undo2, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { AlertCircle, Loader2, Undo2, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BottomActionBar } from './components/BottomActionBar';
 import { DocumentLibraryView } from './components/DocumentLibraryView';
 import { EmptyState } from './components/EmptyState';
-import { ExportPdfModal } from './components/ExportPdfModal';
 import { Header } from './components/Header';
 import { ImageSourcePickerModal } from './components/ImageSourcePickerModal';
 import { OfflineBanner } from './components/OfflineBanner';
-import { PageEditorModal } from './components/PageEditorModal';
 import { PageGrid } from './components/PageGrid';
 import { useDocumentLibrary } from './hooks/useDocumentLibrary';
 import { useDocumentStore } from './hooks/useDocumentStore';
 import { usePwaStatus } from './hooks/usePwaStatus';
+import { consumeSharedInboxFiles } from './services/shareTargetService';
+import type { CropQuad } from './types/scanner';
+
+// Code-splitting modal berat agar muatan awal tetap ringan di jaringan seluler.
+const PageEditorModal = lazy(() =>
+  import('./components/PageEditorModal').then((m) => ({ default: m.PageEditorModal })),
+);
+const ExportPdfModal = lazy(() =>
+  import('./components/ExportPdfModal').then((m) => ({ default: m.ExportPdfModal })),
+);
+const LiveCameraModal = lazy(() =>
+  import('./components/LiveCameraModal').then((m) => ({ default: m.LiveCameraModal })),
+);
+const OcrModal = lazy(() =>
+  import('./components/OcrModal').then((m) => ({ default: m.OcrModal })),
+);
+
+function ModalLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60"
+    >
+      <div className="flex items-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-slate-900 shadow-lg">
+        <Loader2 className="h-5 w-5 animate-spin text-teal-700" aria-hidden="true" />
+        <span>Memuat...</span>
+      </div>
+    </div>
+  );
+}
 
 export function App() {
   const library = useDocumentLibrary();
@@ -22,23 +51,46 @@ export function App() {
 
   const [editorLaunch, setEditorLaunch] = useState<{
     pageId: string;
-    initialTab: 'crop' | 'filter';
+    initialTab: 'crop' | 'filter' | 'signature';
     autoDetect: boolean;
   } | null>(null);
   const [isAddPagePickerOpen, setIsAddPagePickerOpen] = useState(false);
+  const [isLiveCameraOpen, setIsLiveCameraOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [ocrConfig, setOcrConfig] = useState<{
+    scope: 'single' | 'all';
+    singlePageIndex: number;
+  } | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const handledShareRef = useRef(false);
 
   const { refreshDocuments } = library;
   const {
     addFiles: addFilesToStore,
+    addCapturedCameraItems,
     closeDocument: closeActiveDocument,
   } = store;
 
+  // Terima gambar/PDF dari menu "Bagikan" OS melalui PWA Web Share Target (?shared=1).
+  useEffect(() => {
+    if (handledShareRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('shared')) return;
+    handledShareRef.current = true;
+    window.history.replaceState({}, '', window.location.pathname);
+
+    void consumeSharedInboxFiles().then((files) => {
+      if (files.length > 0) {
+        void addFilesToStore(files);
+      }
+    });
+  }, [addFilesToStore]);
+
   const handleFilesAdded = useCallback(
-    async (files: FileList, source: 'camera' | 'gallery') => {
+    async (files: FileList, source: 'camera' | 'gallery' | 'pdf') => {
       const addedPages = await addFilesToStore(files);
       if (source === 'camera' && addedPages.length > 0) {
         setEditorLaunch({
@@ -51,9 +103,20 @@ export function App() {
     [addFilesToStore],
   );
 
+  const handleLiveCameraFinish = useCallback(
+    async (items: Array<{ blob: Blob; detectedQuad: CropQuad | null }>) => {
+      setIsLiveCameraOpen(false);
+      if (items.length > 0) {
+        await addCapturedCameraItems(items);
+      }
+    },
+    [addCapturedCameraItems],
+  );
+
   const handleBackToLibrary = useCallback(() => {
     setEditorLaunch(null);
     setIsAddPagePickerOpen(false);
+    setOcrConfig(null);
     closeActiveDocument();
     void refreshDocuments();
   }, [closeActiveDocument, refreshDocuments]);
@@ -106,11 +169,34 @@ export function App() {
           searchQuery={library.searchQuery}
           onSearchChange={library.setSearchQuery}
           isLoading={library.isLoading}
+          onOpenLiveCamera={() => setIsLiveCameraOpen(true)}
           onQuickScanFiles={(files, source) => void handleFilesAdded(files, source)}
           onOpenDocument={(id) => void store.openDocument(id)}
           onRenameDocument={(id, title) => void library.renameDocument(id, title)}
           onDeleteDocument={(id) => void library.deleteDocument(id)}
+          onDocumentsRestored={() => void library.refreshDocuments()}
         />
+
+        {isLiveCameraOpen && (
+          <Suspense fallback={<ModalLoadingFallback />}>
+            <LiveCameraModal
+              onClose={() => setIsLiveCameraOpen(false)}
+              onFinish={(items) => void handleLiveCameraFinish(items)}
+              onFallbackNativeCamera={() => {
+                const tempInput = document.createElement('input');
+                tempInput.type = 'file';
+                tempInput.accept = 'image/*';
+                tempInput.capture = 'environment';
+                tempInput.onchange = () => {
+                  if (tempInput.files && tempInput.files.length > 0) {
+                    void handleFilesAdded(tempInput.files, 'camera');
+                  }
+                };
+                tempInput.click();
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -122,6 +208,7 @@ export function App() {
         pageCount={store.pages.length}
         onBack={handleBackToLibrary}
         onRename={(nextTitle) => void store.setDocumentTitle(nextTitle)}
+        onOpenOcr={() => setOcrConfig({ scope: 'all', singlePageIndex: 0 })}
       />
 
       <OfflineBanner
@@ -176,6 +263,9 @@ export function App() {
             onReorder={(from, to) => void store.reorderPages(from, to)}
             onRotatePage={(id) => void store.rotatePageQuick(id, 'cw')}
             onDeletePage={(id) => void store.deletePage(id)}
+            onDeleteSelected={(ids) => store.deleteSelectedPages(ids)}
+            onRotateSelected={(ids) => store.rotateSelectedPages(ids, 'cw')}
+            onApplyFilterSelected={(ids, filter) => store.applyFilterToSelectedPages(ids, filter)}
             onAddMore={() => setIsAddPagePickerOpen(true)}
           />
         )}
@@ -214,6 +304,7 @@ export function App() {
         isBusy={store.isImporting || Boolean(store.busyPageId)}
         cameraInputRef={cameraInputRef}
         galleryInputRef={galleryInputRef}
+        pdfInputRef={pdfInputRef}
         onFilesSelected={(files, source) => void handleFilesAdded(files, source)}
         onOpenAddPage={() => setIsAddPagePickerOpen(true)}
         onOpenExport={() => setIsExportOpen(true)}
@@ -224,41 +315,73 @@ export function App() {
         title="Tambah Halaman"
         subtitle="Pilih sumber gambar halaman baru"
         onClose={() => setIsAddPagePickerOpen(false)}
+        onSelectLiveCamera={() => setIsLiveCameraOpen(true)}
         onSelectGallery={() => galleryInputRef.current?.click()}
-        onSelectCamera={() => cameraInputRef.current?.click()}
+        onSelectPdfImport={() => pdfInputRef.current?.click()}
+        onSelectNativeCamera={() => cameraInputRef.current?.click()}
       />
 
+      {isLiveCameraOpen && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <LiveCameraModal
+            onClose={() => setIsLiveCameraOpen(false)}
+            onFinish={(items) => void handleLiveCameraFinish(items)}
+            onFallbackNativeCamera={() => cameraInputRef.current?.click()}
+          />
+        </Suspense>
+      )}
+
       {editingPage && editorLaunch && (
-        <PageEditorModal
-          key={editingPage.id}
-          page={editingPage}
-          pageNumber={editingIndex + 1}
-          totalPages={store.pages.length}
-          initialTab={editorLaunch.initialTab}
-          autoDetectOnMount={editorLaunch.autoDetect}
-          onClose={() => setEditorLaunch(null)}
-          onSave={(edits) => store.savePageEdits(editingPage.id, edits)}
-          onApplyFilterToAll={(filter, currentEdits, onProgress) =>
-            store.applyFilterToAllPages(
-              filter,
-              {
-                pageId: editingPage.id,
-                cropQuad: currentEdits.cropQuad,
-                rotation: currentEdits.rotation,
-                processedBlob: currentEdits.processedBlob,
-              },
-              onProgress,
-            )
-          }
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <PageEditorModal
+            key={editingPage.id}
+            page={editingPage}
+            pageNumber={editingIndex + 1}
+            totalPages={store.pages.length}
+            initialTab={editorLaunch.initialTab}
+            autoDetectOnMount={editorLaunch.autoDetect}
+            onClose={() => setEditorLaunch(null)}
+            onOpenOcr={() =>
+              setOcrConfig({ scope: 'single', singlePageIndex: editingIndex })
+            }
+            onSave={(edits) => store.savePageEdits(editingPage.id, edits)}
+            onApplyFilterToAll={(filter, currentEdits, onProgress) =>
+              store.applyFilterToAllPages(
+                filter,
+                {
+                  pageId: editingPage.id,
+                  cropQuad: currentEdits.cropQuad,
+                  rotation: currentEdits.rotation,
+                  signatures: currentEdits.signatures,
+                  processedBlob: currentEdits.processedBlob,
+                },
+                onProgress,
+              )
+            }
+          />
+        </Suspense>
       )}
 
       {isExportOpen && (
-        <ExportPdfModal
-          pages={store.pages}
-          documentTitle={store.activeDocument.title}
-          onClose={() => setIsExportOpen(false)}
-        />
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <ExportPdfModal
+            pages={store.pages}
+            documentTitle={store.activeDocument.title}
+            onClose={() => setIsExportOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {ocrConfig && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <OcrModal
+            pages={store.pages}
+            documentTitle={store.activeDocument.title}
+            initialScope={ocrConfig.scope}
+            singlePageIndex={ocrConfig.singlePageIndex}
+            onClose={() => setOcrConfig(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

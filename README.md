@@ -1,56 +1,40 @@
 # DocScan Web
 
-Aplikasi web pemindai dokumen (*document scanner*) bergaya CamScanner yang berjalan **100% di sisi klien (client-side)**. Seluruh pemrosesan gambar, deteksi sudut kertas, koreksi perspektif, penyimpanan lokal, dan pembuatan PDF dilakukan langsung di browser tanpa mengunggah dokumen ke server, tanpa login, dan tanpa watermark.
+Aplikasi web pemindai dokumen (*document scanner*) bergaya CamScanner yang berjalan **100% di sisi klien (client-side)**. Seluruh pemrosesan gambar, deteksi sudut kertas, koreksi perspektif, penyimpanan lokal, OCR, tanda tangan, dan pembuatan PDF dilakukan langsung di browser tanpa mengunggah dokumen ke server, tanpa login, dan tanpa watermark.
+
+Live demo: **https://docscan-web.vercel.app**
 
 ## Fitur Utama
 
-* **Akuisisi Gambar & Manajemen Halaman (Fase 1 - MVP):**
-  * Impor banyak foto sekaligus dari galeri (`JPG`, `PNG`, `WebP`) atau potret langsung dari kamera belakang (`capture="environment"`).
-  * Satu tombol utama **Buat PDF** (di beranda) dan **Tambah Halaman** (di workspace) dengan pilihan **Pilih dari Galeri** atau **Gunakan Kamera**.
-  * Normalisasi gambar otomatis ke sisi terpanjang maksimal `2000 px` agar hemat memori di browser HP.
-  * Susun ulang urutan halaman (tombol geser kiri/kanan ramah layar sentuh dan drag-and-drop), rotasi 90°, serta hapus halaman dengan fitur **Urungkan (Undo)**.
-  * Ekspor PDF multi-halaman berbasis `pdf-lib` dengan kompresi JPEG (`0.6`, `0.8`, `0.92`) dan pilihan ukuran kertas **A4** (margin `24 pt`) atau **Auto-Fit**.
-* **Core Scanner OpenCV.js (Fase 2):**
-  * Aset OpenCV 4.10.0 WASM dimuat secara *lazy* dari `public/opencv/opencv.js` di dalam **Web Worker** dengan antrean FIFO dan *Transferable Objects*.
-  * Manajemen memori WASM ketat menggunakan utilitas `MatScope` di dalam blok `try...finally`.
-  * Deteksi 4 sudut kertas otomatis (`DETECT_QUAD`) dan editor geser sudut manual dilengkapi **kaca pembesar (loupe 2x)** serta validasi poligon konveks.
-  * Setelah memotret dari kamera, editor **Crop** langsung terbuka dengan deteksi otomatis 4 sudut kertas.
-  * Koreksi perspektif (*perspective warp*) dan filter non-destructive langsung dari `originalBlob`: **Original**, **Magic Color**, **B&W Clean** (`ADAPTIVE_THRESH_GAUSSIAN_C`), **Grayscale**, dan **High Contrast**, termasuk aksi **Terapkan ke Semua Halaman**.
-* **Penyimpanan Lokal, PWA Offline, & Web Share (Fase 3):**
-  * Manajemen multi-dokumen tersimpan otomatis di IndexedDB (`Dexie.js`) dengan 2 tabel terpisah (`documents` & `pages`) dan thumbnail ringan maks `360 px`.
-  * Konfigurasi PWA (`vite-plugin-pwa`) dengan *runtime caching* `CacheFirst` (`opencv-wasm-cache`) sehingga file OpenCV besar tidak membebani muatan awal namun tetap siap offline.
-  * Pratinjau PDF (tersemat di desktop & tautan tab baru untuk mobile), indikator ruang penyimpanan lokal, status offline, dan tombol **Bagikan** via `Web Share API`.
+* **Kamera Langsung (Deteksi Tepi Real-Time):**
+  * Viewfinder `getUserMedia` dengan overlay poligon OpenCV yang dihaluskan secara real-time, mode **Auto-Shutter** saat kertas stabil, sakelar kamera depan/belakang, kontrol lampu kilat (jika didukung perangkat), serta jepretan banyak halaman berturut-turut.
+  * Fallback otomatis ke **Kamera Bawaan HP** (`capture="environment"`) bila browser tidak mendukung kamera langsung.
+* **Akuisisi & Manajemen Halaman:**
+  * Impor banyak foto dari galeri (`JPG`, `PNG`, `WebP`) maupun **impor/gabung file PDF** yang sudah ada (`pdfjs-dist` lazy-loaded).
+  * Normalisasi gambar otomatis maks `2000 px`, drag-and-drop & tombol geser urutan, rotasi 90°, **Pilih Banyak** (putar, terapkan filter, atau hapus banyak halaman sekaligus), dan fitur **Urungkan (Undo)**.
+* **Core Scanner OpenCV.js & Filter Web Worker:**
+  * OpenCV 4.10.0 WASM dimuat secara *lazy* di Web Worker dengan disiplin `MatScope` dan antrean FIFO; filter dasar Canvas (`Grayscale`, `High Contrast`) juga dipindahkan ke Web Worker terpisah (`pixelFilter.worker.ts`) agar UI tetap mulus di HP.
+  * Editor 4 sudut dengan **kaca pembesar (loupe 2x)**, *perspective warp*, filter non-destructive (**Original**, **Magic Color**, **B&W Clean**, **Grayscale**, **High Contrast**), serta aksi **Terapkan ke Semua Halaman**.
+* **Ekspor PDF Pintar & Gambar:**
+  * Tata letak **A4** (margin `24 pt`), **Auto-Fit**, dan **Mode KTP / Kartu** (depan & belakang dalam 1 halaman A4).
+  * **Target Ukuran File PDF** otomatis (`Maks 2 MB`, `Maks 1 MB`, `Maks 500 KB`, `Maks 300 KB`) dengan penyesuaian kualitas & resolusi bertahap.
+  * Ekspor sebagai **Gambar `.jpg`** (1 halaman) atau **`.zip`** berisi semua halaman JPG (`fflate`).
+  * Pratinjau PDF (desktop & mobile) dan tombol **Bagikan** via `Web Share API`.
+* **Tanda Tangan Lokal & OCR Lokal:**
+  * Gambar tanda tangan sekali di kanvas sentuh, simpan secara lokal di IndexedDB, lalu tempel, geser, dan atur ukurannya di halaman mana saja sebelum ekspor.
+  * Ekstraksi teks (**OCR lokal** `Tesseract.js` Web Worker untuk Bahasa Indonesia & Inggris) dengan pilihan halaman tunggal atau seluruh dokumen, salin ke clipboard, dan unduh `.txt`.
+* **Penyimpanan Lokal, Backup/Restore & PWA:**
+  * Penyimpanan otomatis multi-dokumen di IndexedDB (`Dexie.js` v2), disertai fitur **Cadangkan** & **Pulihkan** file `.zip`.
+  * PWA installable & offline-ready (`vite-plugin-pwa`), termasuk **Web Share Target** (`share_target`) agar Android dapat mengirim foto/PDF langsung dari menu **Bagikan** ke DocScan Web.
+  * *Code-splitting* otomatis (`React.lazy` & dynamic `import()`) untuk `pdf-lib`, `pdfjs-dist`, `tesseract.js`, `fflate`, dan modal berat.
 
 ## Tech Stack
 
-* **Frontend:** React 19 + TypeScript + Vite 6
-* **Styling & Ikon:** Tailwind CSS v4 + `lucide-react`
-* **Pemrosesan Gambar:** HTML5 Canvas 2D API + OpenCV.js 4.10.0 (Web Worker)
-* **PDF Generator:** `pdf-lib`
-* **Penyimpanan & PWA:** IndexedDB (`dexie`) + `vite-plugin-pwa` (Workbox)
-* **Pengujian:** Vitest + `fake-indexeddb`
-
-## Struktur Folder
-
-```text
-docscan-web/
-├── public/
-│   ├── favicon.svg
-│   ├── icons/                      # Ikon PWA (192, 512, maskable, apple-touch-icon)
-│   └── opencv/opencv.js            # Runtime OpenCV 4.10.0 WASM lokal (lazy load)
-├── src/
-│   ├── __tests__/                  # Unit test Vitest (nama file, geometri quad, IndexedDB)
-│   ├── components/                 # Komponen UI mobile-first
-│   ├── db/                         # Skema Dexie & repository transaksional
-│   ├── hooks/                      # Custom hooks state, Object URL, dan status PWA
-│   ├── services/                   # Image processor, OpenCV client, generator & aksi PDF
-│   ├── types/                      # Shared Data Model (ScannedPage, FilterMode, dll.)
-│   ├── utils/                      # Helper nama file, UUID aman HTTP LAN, geometri quad
-│   └── workers/                    # Web Worker OpenCV & kontrak pesan
-├── test-assets/                    # Gambar sampel untuk uji deteksi sudut & downscale
-├── prd.md                          # Product Requirements Document
-└── vite.config.ts
-```
+* **Frontend:** React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + `lucide-react`
+* **Pemrosesan Gambar:** HTML5 Canvas 2D + Pixel Filter Web Worker + OpenCV.js 4.10.0 Web Worker
+* **PDF & Arsip:** `pdf-lib` (export), `pdfjs-dist` (import), `fflate` (ZIP & backup)
+* **OCR & Penyimpanan:** `tesseract.js` v6 + IndexedDB (`dexie` v4)
+* **PWA & Pengujian:** `vite-plugin-pwa` (Workbox) + Vitest + `fake-indexeddb`
 
 ## Menjalankan Secara Lokal
 
@@ -67,13 +51,10 @@ npm test
 # 4. Build produksi (termasuk Service Worker & manifest PWA)
 npm run build
 
-# 5. Uji hasil build produksi (PWA aktif penuh di mode preview)
+# 5. Uji build produksi (PWA aktif penuh)
 npm run preview
 ```
 
-## Deploy ke Hosting HTTPS
+## Deploy
 
-Aplikasi ini 100% statis (tanpa backend). Agar fitur **Install PWA**, **Mode Offline Service Worker**, dan **Web Share API** aktif penuh di HP, deploy ke hosting HTTPS seperti **Vercel**, **Cloudflare Pages**, atau **Netlify** dengan pengaturan:
-
-* **Build Command:** `npm run build`
-* **Output Directory:** `dist`
+Proyek ini 100% statis (tanpa backend) dan terhubung otomatis ke **Vercel** (`npm run build` -> `dist`).

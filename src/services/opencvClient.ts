@@ -210,6 +210,28 @@ async function encodePixelsToJpegBlob(
   }
 }
 
+export async function detectQuadFromRgba(
+  width: number,
+  height: number,
+  pixels: ArrayBuffer,
+): Promise<{ quad: CropQuad; detected: boolean }> {
+  return enqueueSequential(async () => {
+    await ensureOpenCvReady();
+    const id = nextRequestId++;
+    const response = await sendRequest(
+      { id, type: 'DETECT_QUAD', width, height, pixels },
+      [pixels],
+    );
+    if (response.type !== 'DETECT_QUAD_OK') {
+      throw new Error('Respons deteksi sudut dokumen tidak valid.');
+    }
+    return {
+      quad: response.quad,
+      detected: response.detected,
+    };
+  });
+}
+
 export async function detectDocumentQuad(
   sourceBlob: Blob,
 ): Promise<{ quad: CropQuad; detected: boolean }> {

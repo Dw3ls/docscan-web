@@ -4,6 +4,7 @@ import {
   bulkUpdateDocumentPages,
   createDocument,
   deleteDocumentPage,
+  deleteMultipleDocumentPages,
   getDocumentWithPages,
   isQuotaExceededError,
   renameDocument,
@@ -16,11 +17,13 @@ import {
   normalizeImage,
   processPageNonDestructive,
 } from '../services/imageProcessor';
+import { extractPagesFromPdfFile } from '../services/pdfImportService';
 import type {
   CropQuad,
   DocumentSummary,
   FilterMode,
   PageRotation,
+  SignaturePlacement,
   StoredPage,
 } from '../types/scanner';
 import { generateId } from '../utils/fileName';
@@ -122,20 +125,44 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         for (let i = 0; i < files.length; i += 1) {
           const file = files[i];
           setImportProgress({ current: i + 1, total: files.length });
+          const isPdf =
+            file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
           try {
-            const { blob: originalBlob } = await normalizeImage(file);
-            const thumbnailBlob = await createThumbnailBlob(originalBlob);
-            prepared.push({
-              id: generateId(),
-              documentId: docId,
-              originalBlob,
-              processedBlob: null,
-              thumbnailBlob,
-              rotation: 0,
-              filter: 'original',
-              cropQuad: null,
-              createdAt: Date.now(),
-            });
+            if (isPdf) {
+              const extractedBlobs = await extractPagesFromPdfFile(file, (pg, totalPg) => {
+                setImportProgress({ current: pg, total: totalPg });
+              });
+              for (const originalBlob of extractedBlobs) {
+                const thumbnailBlob = await createThumbnailBlob(originalBlob);
+                prepared.push({
+                  id: generateId(),
+                  documentId: docId,
+                  originalBlob,
+                  processedBlob: null,
+                  thumbnailBlob,
+                  rotation: 0,
+                  filter: 'original',
+                  cropQuad: null,
+                  signatures: [],
+                  createdAt: Date.now(),
+                });
+              }
+            } else {
+              const { blob: originalBlob } = await normalizeImage(file);
+              const thumbnailBlob = await createThumbnailBlob(originalBlob);
+              prepared.push({
+                id: generateId(),
+                documentId: docId,
+                originalBlob,
+                processedBlob: null,
+                thumbnailBlob,
+                rotation: 0,
+                filter: 'original',
+                cropQuad: null,
+                signatures: [],
+                createdAt: Date.now(),
+              });
+            }
           } catch (err) {
             skippedErrors.push(
               err instanceof Error ? err.message : `Gagal memproses "${file.name}".`,
@@ -159,6 +186,79 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         return addedPages;
       } catch (error) {
         reportError(error, 'Gagal menambahkan gambar ke dokumen.');
+        return [];
+      } finally {
+        setIsImporting(false);
+        setImportProgress({ current: 0, total: 0 });
+      }
+    },
+    [activeDocument?.id, onSummaryUpdated, reportError],
+  );
+
+  const addCapturedCameraItems = useCallback(
+    async (
+      items: Array<{ blob: Blob; detectedQuad: CropQuad | null }>,
+      targetDocumentId?: string,
+    ): Promise<StoredPage[]> => {
+      if (items.length === 0) return [];
+      setErrorMessage(null);
+      setIsImporting(true);
+      setImportProgress({ current: 0, total: items.length });
+
+      try {
+        let docId = targetDocumentId ?? activeDocument?.id ?? null;
+        if (!docId) {
+          const created = await createDocument('Dokumen Baru');
+          docId = created.id;
+          setActiveDocument(created);
+          setPages([]);
+          onSummaryUpdated?.(created);
+        }
+
+        const prepared: Array<Omit<StoredPage, 'order'>> = [];
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          setImportProgress({ current: i + 1, total: items.length });
+          const hasQuad = item.detectedQuad !== null;
+          let processedBlob: Blob | null = null;
+          const filter: FilterMode = hasQuad ? 'magic-color' : 'original';
+
+          if (hasQuad) {
+            try {
+              processedBlob = await processPageNonDestructive(item.blob, {
+                cropQuad: item.detectedQuad,
+                rotation: 0,
+                filter,
+                quality: 0.9,
+              });
+            } catch {
+              processedBlob = null;
+            }
+          }
+
+          const thumbnailBlob = await createThumbnailBlob(processedBlob ?? item.blob);
+          prepared.push({
+            id: generateId(),
+            documentId: docId,
+            originalBlob: item.blob,
+            processedBlob,
+            thumbnailBlob,
+            rotation: 0,
+            filter: processedBlob ? filter : 'original',
+            cropQuad: processedBlob ? item.detectedQuad : null,
+            signatures: [],
+            createdAt: Date.now(),
+          });
+        }
+
+        const addedIds = new Set(prepared.map((p) => p.id));
+        const result = await appendPagesToDocument(docId, prepared);
+        setActiveDocument(result.summary);
+        setPages(result.pages);
+        onSummaryUpdated?.(result.summary);
+        return result.pages.filter((p) => addedIds.has(p.id));
+      } catch (error) {
+        reportError(error, 'Gagal menyimpan hasil jepretan kamera.');
         return [];
       } finally {
         setIsImporting(false);
@@ -201,6 +301,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           cropQuad: target.cropQuad,
           rotation: nextRotation,
           filter: target.filter,
+          signatures: target.signatures,
         });
         const thumbnailBlob = await createThumbnailBlob(processedBlob);
 
@@ -210,6 +311,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           rotation: nextRotation,
           filter: target.filter,
           cropQuad: target.cropQuad,
+          signatures: target.signatures,
         });
 
         setPages((prev) => prev.map((p) => (p.id === pageId ? result.page : p)));
@@ -231,6 +333,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         cropQuad: CropQuad | null;
         rotation: PageRotation;
         filter: FilterMode;
+        signatures?: SignaturePlacement[];
         processedBlob: Blob | null;
       },
     ) => {
@@ -238,16 +341,25 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
       const target = pages.find((p) => p.id === pageId);
       if (!target) return false;
 
+      const finalSignatures = edits.signatures ?? target.signatures ?? [];
+
       setBusyPageId(pageId);
       setErrorMessage(null);
       try {
+        const needsProcessing =
+          edits.cropQuad !== null ||
+          edits.rotation !== 0 ||
+          edits.filter !== 'original' ||
+          finalSignatures.length > 0;
+
         const finalProcessedBlob =
           edits.processedBlob ??
-          (edits.cropQuad || edits.rotation !== 0 || edits.filter !== 'original'
+          (needsProcessing
             ? await processPageNonDestructive(target.originalBlob, {
                 cropQuad: edits.cropQuad,
                 rotation: edits.rotation,
                 filter: edits.filter,
+                signatures: finalSignatures,
               })
             : null);
 
@@ -260,6 +372,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           rotation: edits.rotation,
           filter: edits.filter,
           cropQuad: edits.cropQuad,
+          signatures: finalSignatures,
         });
 
         setPages((prev) => prev.map((p) => (p.id === pageId ? result.page : p)));
@@ -358,6 +471,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         pageId: string;
         cropQuad: CropQuad | null;
         rotation: PageRotation;
+        signatures?: SignaturePlacement[];
         processedBlob: Blob | null;
       },
       onProgress?: (done: number, total: number) => void,
@@ -372,7 +486,14 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           const isOverride = currentPageOverride?.pageId === page.id;
           const cropQuad = isOverride ? currentPageOverride.cropQuad : page.cropQuad;
           const rotation = isOverride ? currentPageOverride.rotation : page.rotation;
-          const needsProcessing = cropQuad !== null || rotation !== 0 || filter !== 'original';
+          const signatures = isOverride
+            ? (currentPageOverride.signatures ?? page.signatures ?? [])
+            : (page.signatures ?? []);
+          const needsProcessing =
+            cropQuad !== null ||
+            rotation !== 0 ||
+            filter !== 'original' ||
+            signatures.length > 0;
 
           let processedBlob: Blob | null = null;
           if (needsProcessing) {
@@ -383,6 +504,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
                 cropQuad,
                 rotation,
                 filter,
+                signatures,
                 quality: 0.9,
               });
             }
@@ -394,6 +516,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             cropQuad,
             rotation,
             filter,
+            signatures,
             processedBlob,
             thumbnailBlob,
           });
@@ -408,6 +531,101 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
       } catch (error) {
         reportError(error, 'Gagal menerapkan filter ke semua halaman.');
         return false;
+      }
+    },
+    [activeDocument, onSummaryUpdated, pages, reportError],
+  );
+
+  const deleteSelectedPages = useCallback(
+    async (pageIds: string[]) => {
+      if (!activeDocument || pageIds.length === 0) return;
+      setErrorMessage(null);
+      try {
+        const result = await deleteMultipleDocumentPages(activeDocument.id, pageIds);
+        setPages(result.remainingPages);
+        setActiveDocument(result.summary);
+        onSummaryUpdated?.(result.summary);
+      } catch (error) {
+        reportError(error, 'Gagal menghapus halaman terpilih.');
+      }
+    },
+    [activeDocument, onSummaryUpdated, reportError],
+  );
+
+  const rotateSelectedPages = useCallback(
+    async (pageIds: string[], direction: 'cw' | 'ccw' = 'cw') => {
+      if (!activeDocument || pageIds.length === 0) return;
+      const idSet = new Set(pageIds);
+      const delta = direction === 'cw' ? 90 : 270;
+      setErrorMessage(null);
+      try {
+        const updatedPages: StoredPage[] = [];
+        for (const page of pages) {
+          if (!idSet.has(page.id)) continue;
+          const nextRotation = ((page.rotation + delta) % 360) as PageRotation;
+          const processedBlob = await processPageNonDestructive(page.originalBlob, {
+            cropQuad: page.cropQuad,
+            rotation: nextRotation,
+            filter: page.filter,
+            signatures: page.signatures,
+          });
+          const thumbnailBlob = await createThumbnailBlob(processedBlob);
+          updatedPages.push({
+            ...page,
+            rotation: nextRotation,
+            processedBlob,
+            thumbnailBlob,
+          });
+        }
+        const result = await bulkUpdateDocumentPages(activeDocument.id, updatedPages);
+        setPages(result.pages);
+        setActiveDocument(result.summary);
+        onSummaryUpdated?.(result.summary);
+      } catch (error) {
+        reportError(error, 'Gagal memutar halaman terpilih.');
+      }
+    },
+    [activeDocument, onSummaryUpdated, pages, reportError],
+  );
+
+  const applyFilterToSelectedPages = useCallback(
+    async (pageIds: string[], filter: FilterMode) => {
+      if (!activeDocument || pageIds.length === 0) return;
+      const idSet = new Set(pageIds);
+      setErrorMessage(null);
+      try {
+        const updatedPages: StoredPage[] = [];
+        for (const page of pages) {
+          if (!idSet.has(page.id)) continue;
+          const signatures = page.signatures ?? [];
+          const needsProcessing =
+            page.cropQuad !== null ||
+            page.rotation !== 0 ||
+            filter !== 'original' ||
+            signatures.length > 0;
+          const processedBlob = needsProcessing
+            ? await processPageNonDestructive(page.originalBlob, {
+                cropQuad: page.cropQuad,
+                rotation: page.rotation,
+                filter,
+                signatures,
+                quality: 0.9,
+              })
+            : null;
+          const thumbnailBlob = await createThumbnailBlob(processedBlob ?? page.originalBlob);
+          updatedPages.push({
+            ...page,
+            filter,
+            processedBlob,
+            thumbnailBlob,
+          });
+        }
+        const result = await bulkUpdateDocumentPages(activeDocument.id, updatedPages);
+        setPages(result.pages);
+        setActiveDocument(result.summary);
+        onSummaryUpdated?.(result.summary);
+      } catch (error) {
+        reportError(error, 'Gagal menerapkan filter ke halaman terpilih.');
       }
     },
     [activeDocument, onSummaryUpdated, pages, reportError],
@@ -430,10 +648,14 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
     openDocument,
     closeDocument,
     addFiles,
+    addCapturedCameraItems,
     setDocumentTitle,
     rotatePageQuick,
     savePageEdits,
     applyFilterToAllPages,
+    deleteSelectedPages,
+    rotateSelectedPages,
+    applyFilterToSelectedPages,
     reorderPages,
     movePage,
     deletePage,

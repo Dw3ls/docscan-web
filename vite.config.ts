@@ -4,6 +4,9 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  build: {
+    target: 'es2022',
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -11,6 +14,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.svg',
+        'share-target-sw.js',
         'icons/apple-touch-icon.png',
         'icons/icon-192.png',
         'icons/icon-512.png',
@@ -48,16 +52,46 @@ export default defineConfig({
             purpose: 'maskable',
           },
         ],
+        share_target: {
+          action: '/?share-target=1',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title',
+            text: 'text',
+            files: [
+              {
+                name: 'shared_files',
+                accept: ['image/*', 'application/pdf'],
+              },
+            ],
+          },
+        },
       },
       workbox: {
+        importScripts: ['/share-target-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['**/opencv/**'],
+        globIgnores: ['**/opencv/**', '**/pdf.worker*'],
         runtimeCaching: [
           {
             urlPattern: /\/opencv\/.*\.(?:js|wasm)$/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'opencv-wasm-cache',
+              expiration: {
+                maxEntries: 4,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: /pdf\.worker.*\.m?js$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pdfjs-worker-cache',
               expiration: {
                 maxEntries: 4,
                 maxAgeSeconds: 60 * 60 * 24 * 90,

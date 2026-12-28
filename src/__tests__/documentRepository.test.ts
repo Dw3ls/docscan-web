@@ -7,10 +7,14 @@ import {
   createDocument,
   deleteDocumentCascade,
   deleteDocumentPage,
+  deleteMultipleDocumentPages,
+  deleteSignatureItem,
   getDocumentWithPages,
   listDocuments,
+  listSavedSignatures,
   reorderDocumentPages,
   restoreDeletedPage,
+  saveSignatureItem,
 } from '../db/documentRepository';
 import type { StoredPage } from '../types/scanner';
 
@@ -117,5 +121,35 @@ describe('documentRepository (IndexedDB)', () => {
     await deleteDocumentCascade(doc.id);
     expect(await getDocumentWithPages(doc.id)).toBeNull();
     expect(await db.pages.where('documentId').equals(doc.id).count()).toBe(0);
+  });
+
+  it('deletes multiple selected pages and reindexes remaining pages', async () => {
+    const doc = await createDocument('Multi Select');
+    await appendPagesToDocument(doc.id, [
+      makePageInput(doc.id, 'p1', 'one'),
+      makePageInput(doc.id, 'p2', 'two'),
+      makePageInput(doc.id, 'p3', 'three'),
+      makePageInput(doc.id, 'p4', 'four'),
+    ]);
+
+    const res = await deleteMultipleDocumentPages(doc.id, ['p1', 'p3']);
+    expect(res.remainingPages.map((p) => [p.id, p.order])).toEqual([
+      ['p2', 0],
+      ['p4', 1],
+    ]);
+    expect(res.summary.pageCount).toBe(2);
+  });
+
+  it('saves, lists, and deletes signature templates', async () => {
+    await saveSignatureItem({
+      id: 's1',
+      name: 'Paraf',
+      dataUrl: 'data:image/png;base64,AAA=',
+      aspectRatio: 2,
+      createdAt: 100,
+    });
+    expect(await listSavedSignatures()).toHaveLength(1);
+    await deleteSignatureItem('s1');
+    expect(await listSavedSignatures()).toHaveLength(0);
   });
 });

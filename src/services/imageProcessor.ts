@@ -1,5 +1,61 @@
-import type { CropQuad, FilterMode, PageRotation } from '../types/scanner';
+import type {
+  CropQuad,
+  FilterMode,
+  PageRotation,
+  SignaturePlacement,
+} from '../types/scanner';
+import type {
+  PixelFilterRequest,
+  PixelFilterResponse,
+  PixelFilterType,
+} from '../workers/pixelFilter.worker';
 import { warpAndFilterImage } from './opencvClient';
+
+let pixelWorker: Worker | null = null;
+let pixelReqId = 1;
+const pendingPixelReqs = new Map<
+  number,
+  { resolve: (pixels: ArrayBuffer) => void; reject: (err: Error) => void }
+>();
+
+function runPixelFilterInWorker(
+  pixels: ArrayBuffer,
+  filter: PixelFilterType,
+): Promise<ArrayBuffer> {
+  if (typeof Worker === 'undefined') {
+    const data = new Uint8ClampedArray(pixels);
+    applyBasicPixelFilterInline(data, filter);
+    return Promise.resolve(data.buffer);
+  }
+
+  if (!pixelWorker) {
+    pixelWorker = new Worker(new URL('../workers/pixelFilter.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    pixelWorker.onmessage = (event: MessageEvent<PixelFilterResponse>) => {
+      const entry = pendingPixelReqs.get(event.data.id);
+      if (!entry) return;
+      pendingPixelReqs.delete(event.data.id);
+      entry.resolve(event.data.pixels);
+    };
+    pixelWorker.onerror = (event) => {
+      const err = new Error(event.message || 'Gagal menjalankan filter gambar di Web Worker.');
+      for (const [id, entry] of pendingPixelReqs.entries()) {
+        pendingPixelReqs.delete(id);
+        entry.reject(err);
+      }
+      pixelWorker?.terminate();
+      pixelWorker = null;
+    };
+  }
+
+  const id = pixelReqId++;
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    pendingPixelReqs.set(id, { resolve, reject });
+    const req: PixelFilterRequest = { id, filter, pixels };
+    pixelWorker!.postMessage(req, [pixels]);
+  });
+}
 
 const MAX_NORMALIZED_SIDE = 2000;
 const THUMBNAIL_MAX_SIDE = 360;
@@ -145,12 +201,7 @@ export async function createThumbnailBlob(
   }
 }
 
-function applyBasicPixelFilter(imageData: ImageData, filter: BasicCanvasFilter): void {
-  if (filter === 'original') {
-    return;
-  }
-
-  const data = imageData.data;
+function applyBasicPixelFilterInline(data: Uint8ClampedArray, filter: PixelFilterType): void {
   if (filter === 'grayscale') {
     for (let i = 0; i < data.length; i += 4) {
       const lum = Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
@@ -161,7 +212,6 @@ function applyBasicPixelFilter(imageData: ImageData, filter: BasicCanvasFilter):
     return;
   }
 
-  // high-contrast: peregangan kontras luminansi + sedikit dorongan putih agar latar bersih.
   const contrast = 1.55;
   const bias = 16;
   for (let i = 0; i < data.length; i += 4) {
@@ -212,8 +262,62 @@ export async function renderPageBlob(
 
     if (filter !== 'original') {
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      applyBasicPixelFilter(imageData, filter);
-      ctx.putImageData(imageData, 0, 0);
+      const filteredBuffer = await runPixelFilterInWorker(imageData.data.buffer, filter);
+      const filteredData = new ImageData(new Uint8ClampedArray(filteredBuffer), targetW, targetH);
+      ctx.putImageData(filteredData, 0, 0);
+    }
+
+    return await canvasToBlob(canvas, quality);
+  } finally {
+    source.cleanup();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memuat gambar tanda tangan.'));
+    img.src = src;
+  });
+}
+
+/**
+ * Menggabungkan overlay tanda tangan lokal ke atas hasil pemindaian halaman.
+ */
+export async function compositeSignaturesOnBlob(
+  baseBlob: Blob,
+  signatures?: SignaturePlacement[],
+  quality: number = 0.9,
+): Promise<Blob> {
+  if (!signatures || signatures.length === 0) {
+    return baseBlob;
+  }
+
+  const source = await decodeImageSource(baseBlob);
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Gagal membuat konteks kanvas untuk tanda tangan.');
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, source.width, source.height);
+    source.draw(ctx, 0, 0, source.width, source.height);
+
+    for (const sig of signatures) {
+      const sigImg = await loadImageElement(sig.signatureDataUrl);
+      const drawW = Math.max(24, sig.width * source.width);
+      const safeRatio = sig.aspectRatio > 0.1 ? sig.aspectRatio : 2.5;
+      const drawH = drawW / safeRatio;
+      const x = sig.x * source.width - drawW / 2;
+      const y = sig.y * source.height - drawH / 2;
+      ctx.drawImage(sigImg, x, y, drawW, drawH);
     }
 
     return await canvasToBlob(canvas, quality);
@@ -228,6 +332,7 @@ export interface ProcessPageOptions {
   cropQuad: CropQuad | null;
   rotation: PageRotation;
   filter: FilterMode;
+  signatures?: SignaturePlacement[];
   quality?: number;
 }
 
@@ -240,43 +345,53 @@ export async function processPageNonDestructive(
   options: ProcessPageOptions,
 ): Promise<Blob> {
   const quality = options.quality ?? 0.9;
+  let resultBlob: Blob;
+
   if (
     !options.cropQuad &&
     (options.filter === 'original' ||
       options.filter === 'grayscale' ||
       options.filter === 'high-contrast')
   ) {
-    return renderPageBlob(originalBlob, options.rotation, options.filter, quality);
+    resultBlob = await renderPageBlob(originalBlob, options.rotation, options.filter, quality);
+  } else {
+    resultBlob = await warpAndFilterImage(originalBlob, {
+      cropQuad: options.cropQuad,
+      rotation: options.rotation,
+      filter: options.filter,
+      quality,
+    });
   }
 
-  return warpAndFilterImage(originalBlob, {
-    cropQuad: options.cropQuad,
-    rotation: options.rotation,
-    filter: options.filter,
-    quality,
-  });
+  return compositeSignaturesOnBlob(resultBlob, options.signatures, quality);
 }
 
 /**
- * Konversi Blob gambar ke JPEG dengan kualitas tertentu untuk penyematan pdf-lib.
+ * Konversi Blob gambar ke JPEG dengan kualitas dan batas sisi terpanjang opsional untuk pdf-lib.
  */
 export async function convertBlobToJpegBytes(
   sourceBlob: Blob,
   quality: number,
+  maxSide?: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const source = await decodeImageSource(sourceBlob);
   const canvas = document.createElement('canvas');
   try {
-    canvas.width = source.width;
-    canvas.height = source.height;
+    const longest = Math.max(source.width, source.height);
+    const scale = maxSide && longest > maxSide ? maxSide / longest : 1;
+    const targetW = Math.max(1, Math.round(source.width * scale));
+    const targetH = Math.max(1, Math.round(source.height * scale));
+
+    canvas.width = targetW;
+    canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Gagal membuat konteks kanvas untuk ekspor JPEG.');
     }
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, source.width, source.height);
-    source.draw(ctx, 0, 0, source.width, source.height);
+    ctx.fillRect(0, 0, targetW, targetH);
+    source.draw(ctx, 0, 0, targetW, targetH);
 
     const jpegBlob = await canvasToBlob(canvas, quality);
     const buffer = await jpegBlob.arrayBuffer();
