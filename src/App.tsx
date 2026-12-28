@@ -10,6 +10,7 @@ import { PageGrid } from './components/PageGrid';
 import { useDocumentLibrary } from './hooks/useDocumentLibrary';
 import { useDocumentStore } from './hooks/useDocumentStore';
 import { usePwaStatus } from './hooks/usePwaStatus';
+import { prewarmOpenCvInBackground } from './services/opencvClient';
 import { consumeSharedInboxFiles } from './services/shareTargetService';
 import type { CropQuad } from './types/scanner';
 
@@ -73,6 +74,11 @@ export function App() {
     addCapturedCameraItems,
     closeDocument: closeActiveDocument,
   } = store;
+
+  // Panaskan OpenCV.js di belakang layar saat idle agar pemindaian pertama instan.
+  useEffect(() => {
+    prewarmOpenCvInBackground();
+  }, []);
 
   // Terima gambar/PDF dari menu "Bagikan" OS melalui PWA Web Share Target (?shared=1).
   useEffect(() => {

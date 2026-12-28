@@ -19,6 +19,7 @@ let initPromise: Promise<void> | null = null;
 let nextRequestId = 1;
 let queueChain: Promise<unknown> = Promise.resolve();
 let currentStatus: OpenCvStatus = 'idle';
+let workerSupportsBlobPipeline = false;
 
 const pending = new Map<number, PendingResolver>();
 const listeners = new Set<StatusListener>();
@@ -76,6 +77,7 @@ function getOrCreateWorker(): Worker {
     worker?.terminate();
     worker = null;
     initPromise = null;
+    workerSupportsBlobPipeline = false;
   };
 
   worker = instance;
@@ -99,6 +101,7 @@ function sendRequest(
       worker?.terminate();
       worker = null;
       initPromise = null;
+      workerSupportsBlobPipeline = false;
       setStatus('error');
       reject(
         new Error('Waktu pemrosesan mesin pemindai habis. Silakan coba kembali.'),
@@ -110,8 +113,14 @@ function sendRequest(
   });
 }
 
-function enqueueSequential<T>(task: () => Promise<T>): Promise<T> {
-  const next = queueChain.then(task, task);
+function enqueueSequential<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const runner = () => {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException('Proses dibatalkan.', 'AbortError'));
+    }
+    return task();
+  };
+  const next = queueChain.then(runner, runner);
   queueChain = next.then(
     () => undefined,
     () => undefined,
@@ -132,32 +141,68 @@ export function ensureOpenCvReady(): Promise<void> {
   const id = nextRequestId++;
 
   initPromise = sendRequest({ id, type: 'INIT', scriptUrl })
-    .then(() => {
+    .then((response) => {
+      if (response.type === 'INIT_OK') {
+        workerSupportsBlobPipeline = response.supportsBlobPipeline;
+      }
       setStatus('ready');
     })
     .catch((error) => {
       setStatus('error');
       initPromise = null;
+      workerSupportsBlobPipeline = false;
       throw error;
     });
 
   return initPromise;
 }
 
+/**
+ * Memanaskan worker OpenCV.js di belakang layar saat browser idle
+ * sehingga klik pertama ke Crop, Filter Lanjutan, atau Live Camera instan.
+ */
+export function prewarmOpenCvInBackground(ignoreSaveData: boolean = false): void {
+  if (typeof window === 'undefined' || currentStatus !== 'idle' || initPromise !== null) {
+    return;
+  }
+  const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
+  if (!ignoreSaveData && nav.connection?.saveData) {
+    return;
+  }
+
+  const start = () => {
+    if (currentStatus !== 'idle' || initPromise !== null) return;
+    void ensureOpenCvReady().catch(() => undefined);
+  };
+
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(start, { timeout: 2500 });
+  } else {
+    window.setTimeout(start, 1200);
+  }
+}
+
 async function decodeBlobToImageData(
   blob: Blob,
+  maxSide?: number,
 ): Promise<{ width: number; height: number; pixels: ArrayBuffer }> {
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement('canvas');
   try {
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const scale = maxSide && longest > maxSide ? maxSide / longest : 1;
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = targetW;
+    canvas.height = targetH;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       throw new Error('Gagal membuat konteks kanvas 2D untuk membaca piksel gambar.');
     }
-    ctx.drawImage(bitmap, 0, 0);
-    const imageData = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    const imageData = ctx.getImageData(0, 0, targetW, targetH);
     return {
       width: imageData.width,
       height: imageData.height,
@@ -186,13 +231,16 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<B
   });
 }
 
-async function encodePixelsToJpegBlob(
+async function encodePixelsToJpegBlobs(
   width: number,
   height: number,
   pixels: ArrayBuffer,
   quality: number,
-): Promise<Blob> {
+  includeThumbnail: boolean = false,
+  thumbnailMaxSide: number = 360,
+): Promise<{ processedBlob: Blob; thumbnailBlob?: Blob }> {
   const canvas = document.createElement('canvas');
+  const thumbCanvas = includeThumbnail ? document.createElement('canvas') : null;
   try {
     canvas.width = width;
     canvas.height = height;
@@ -203,10 +251,37 @@ async function encodePixelsToJpegBlob(
     const clamped = new Uint8ClampedArray(pixels);
     const imageData = new ImageData(clamped, width, height);
     ctx.putImageData(imageData, 0, 0);
-    return await canvasToJpegBlob(canvas, quality);
+
+    if (!thumbCanvas) {
+      const processedBlob = await canvasToJpegBlob(canvas, quality);
+      return { processedBlob };
+    }
+
+    const longest = Math.max(width, height);
+    const scale = longest > thumbnailMaxSide ? thumbnailMaxSide / longest : 1;
+    thumbCanvas.width = Math.max(1, Math.round(width * scale));
+    thumbCanvas.height = Math.max(1, Math.round(height * scale));
+    const thumbCtx = thumbCanvas.getContext('2d');
+    if (!thumbCtx) {
+      const processedBlob = await canvasToJpegBlob(canvas, quality);
+      return { processedBlob };
+    }
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    thumbCtx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+
+    const [processedBlob, thumbnailBlob] = await Promise.all([
+      canvasToJpegBlob(canvas, quality),
+      canvasToJpegBlob(thumbCanvas, 0.7),
+    ]);
+    return { processedBlob, thumbnailBlob };
   } finally {
     canvas.width = 0;
     canvas.height = 0;
+    if (thumbCanvas) {
+      thumbCanvas.width = 0;
+      thumbCanvas.height = 0;
+    }
   }
 }
 
@@ -214,12 +289,13 @@ export async function detectQuadFromRgba(
   width: number,
   height: number,
   pixels: ArrayBuffer,
+  fastMode: boolean = false,
 ): Promise<{ quad: CropQuad; detected: boolean }> {
   return enqueueSequential(async () => {
     await ensureOpenCvReady();
     const id = nextRequestId++;
     const response = await sendRequest(
-      { id, type: 'DETECT_QUAD', width, height, pixels },
+      { id, type: 'DETECT_QUAD', width, height, pixels, fastMode },
       [pixels],
     );
     if (response.type !== 'DETECT_QUAD_OK') {
@@ -237,10 +313,26 @@ export async function detectDocumentQuad(
 ): Promise<{ quad: CropQuad; detected: boolean }> {
   return enqueueSequential(async () => {
     await ensureOpenCvReady();
-    const { width, height, pixels } = await decodeBlobToImageData(sourceBlob);
     const id = nextRequestId++;
+    if (workerSupportsBlobPipeline) {
+      const response = await sendRequest({
+        id,
+        type: 'DETECT_QUAD_BLOB',
+        blob: sourceBlob,
+        fastMode: false,
+      });
+      if (response.type !== 'DETECT_QUAD_OK') {
+        throw new Error('Respons deteksi sudut dokumen tidak valid.');
+      }
+      return {
+        quad: response.quad,
+        detected: response.detected,
+      };
+    }
+
+    const { width, height, pixels } = await decodeBlobToImageData(sourceBlob, 600);
     const response = await sendRequest(
-      { id, type: 'DETECT_QUAD', width, height, pixels },
+      { id, type: 'DETECT_QUAD', width, height, pixels, fastMode: false },
       [pixels],
     );
     if (response.type !== 'DETECT_QUAD_OK') {
@@ -258,17 +350,47 @@ export interface WarpAndFilterOptions {
   rotation: PageRotation;
   filter: FilterMode;
   quality?: number;
+  maxSide?: number;
+  signal?: AbortSignal;
 }
 
-export async function warpAndFilterImage(
+export async function warpAndFilterWithThumbnail(
   originalBlob: Blob,
   options: WarpAndFilterOptions,
-): Promise<Blob> {
-  const quality = options.quality ?? 0.9;
+): Promise<{ processedBlob: Blob; thumbnailBlob: Blob }> {
+  const quality = options.quality ?? 0.88;
   return enqueueSequential(async () => {
     await ensureOpenCvReady();
-    const { width, height, pixels } = await decodeBlobToImageData(originalBlob);
+    if (options.signal?.aborted) {
+      throw new DOMException('Proses dibatalkan.', 'AbortError');
+    }
     const id = nextRequestId++;
+    if (workerSupportsBlobPipeline) {
+      const response = await sendRequest({
+        id,
+        type: 'WARP_AND_FILTER_BLOB',
+        blob: originalBlob,
+        maxSide: options.maxSide,
+        cropQuad: options.cropQuad,
+        rotation: options.rotation,
+        filter: options.filter,
+        quality,
+        includeThumbnail: true,
+        thumbnailMaxSide: 360,
+      });
+      if (response.type !== 'WARP_AND_FILTER_BLOB_OK' || !response.thumbnailBlob) {
+        throw new Error('Respons transformasi dokumen tidak valid.');
+      }
+      return {
+        processedBlob: response.processedBlob,
+        thumbnailBlob: response.thumbnailBlob,
+      };
+    }
+
+    const { width, height, pixels } = await decodeBlobToImageData(originalBlob, options.maxSide);
+    if (options.signal?.aborted) {
+      throw new DOMException('Proses dibatalkan.', 'AbortError');
+    }
     const response = await sendRequest(
       {
         id,
@@ -285,6 +407,77 @@ export async function warpAndFilterImage(
     if (response.type !== 'WARP_AND_FILTER_OK') {
       throw new Error('Respons transformasi dokumen tidak valid.');
     }
-    return encodePixelsToJpegBlob(response.width, response.height, response.pixels, quality);
-  });
+    const encoded = await encodePixelsToJpegBlobs(
+      response.width,
+      response.height,
+      response.pixels,
+      quality,
+      true,
+      360,
+    );
+    return {
+      processedBlob: encoded.processedBlob,
+      thumbnailBlob: encoded.thumbnailBlob ?? encoded.processedBlob,
+    };
+  }, options.signal);
+}
+
+export async function warpAndFilterImage(
+  originalBlob: Blob,
+  options: WarpAndFilterOptions,
+): Promise<Blob> {
+  const quality = options.quality ?? 0.88;
+  return enqueueSequential(async () => {
+    await ensureOpenCvReady();
+    if (options.signal?.aborted) {
+      throw new DOMException('Proses dibatalkan.', 'AbortError');
+    }
+    const id = nextRequestId++;
+    if (workerSupportsBlobPipeline) {
+      const response = await sendRequest({
+        id,
+        type: 'WARP_AND_FILTER_BLOB',
+        blob: originalBlob,
+        maxSide: options.maxSide,
+        cropQuad: options.cropQuad,
+        rotation: options.rotation,
+        filter: options.filter,
+        quality,
+        includeThumbnail: false,
+      });
+      if (response.type !== 'WARP_AND_FILTER_BLOB_OK') {
+        throw new Error('Respons transformasi dokumen tidak valid.');
+      }
+      return response.processedBlob;
+    }
+
+    const { width, height, pixels } = await decodeBlobToImageData(originalBlob, options.maxSide);
+    if (options.signal?.aborted) {
+      throw new DOMException('Proses dibatalkan.', 'AbortError');
+    }
+    const response = await sendRequest(
+      {
+        id,
+        type: 'WARP_AND_FILTER',
+        width,
+        height,
+        pixels,
+        cropQuad: options.cropQuad,
+        rotation: options.rotation,
+        filter: options.filter,
+      },
+      [pixels],
+    );
+    if (response.type !== 'WARP_AND_FILTER_OK') {
+      throw new Error('Respons transformasi dokumen tidak valid.');
+    }
+    const encoded = await encodePixelsToJpegBlobs(
+      response.width,
+      response.height,
+      response.pixels,
+      quality,
+      false,
+    );
+    return encoded.processedBlob;
+  }, options.signal);
 }

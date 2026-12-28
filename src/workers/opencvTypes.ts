@@ -12,6 +12,13 @@ export type OpenCvWorkerRequest =
       width: number;
       height: number;
       pixels: ArrayBuffer;
+      fastMode?: boolean;
+    }
+  | {
+      id: number;
+      type: 'DETECT_QUAD_BLOB';
+      blob: Blob;
+      fastMode?: boolean;
     }
   | {
       id: number;
@@ -22,12 +29,25 @@ export type OpenCvWorkerRequest =
       cropQuad: CropQuad | null;
       rotation: PageRotation;
       filter: FilterMode;
+    }
+  | {
+      id: number;
+      type: 'WARP_AND_FILTER_BLOB';
+      blob: Blob;
+      maxSide?: number;
+      cropQuad: CropQuad | null;
+      rotation: PageRotation;
+      filter: FilterMode;
+      quality: number;
+      includeThumbnail?: boolean;
+      thumbnailMaxSide?: number;
     };
 
 export type OpenCvWorkerResponse =
   | {
       id: number;
       type: 'INIT_OK';
+      supportsBlobPipeline: boolean;
     }
   | {
       id: number;
@@ -41,6 +61,14 @@ export type OpenCvWorkerResponse =
       width: number;
       height: number;
       pixels: ArrayBuffer;
+    }
+  | {
+      id: number;
+      type: 'WARP_AND_FILTER_BLOB_OK';
+      width: number;
+      height: number;
+      processedBlob: Blob;
+      thumbnailBlob?: Blob;
     }
   | {
       id: number;

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import {
   compositeSignaturesOnBlob,
+  createThumbnailBlob,
   processPageNonDestructive,
 } from '../services/imageProcessor';
 import {
@@ -37,6 +38,43 @@ import { FilterBar } from './FilterBar';
 import { useSignatureTabPanel } from './SignatureTabPanel';
 
 type EditorTab = 'crop' | 'filter' | 'signature';
+
+const EDITOR_PREVIEW_MAX_SIDE = 960;
+const EDITOR_PREVIEW_QUALITY = 0.82;
+
+function areQuadsEqual(a: CropQuad | null, b: CropQuad | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const eps = 1e-4;
+  return (
+    Math.abs(a.topLeft.x - b.topLeft.x) < eps &&
+    Math.abs(a.topLeft.y - b.topLeft.y) < eps &&
+    Math.abs(a.topRight.x - b.topRight.x) < eps &&
+    Math.abs(a.topRight.y - b.topRight.y) < eps &&
+    Math.abs(a.bottomRight.x - b.bottomRight.x) < eps &&
+    Math.abs(a.bottomRight.y - b.bottomRight.y) < eps &&
+    Math.abs(a.bottomLeft.x - b.bottomLeft.x) < eps &&
+    Math.abs(a.bottomLeft.y - b.bottomLeft.y) < eps
+  );
+}
+
+function areSignaturesEqual(a: SignaturePlacement[], b: SignaturePlacement[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.signatureDataUrl !== y.signatureDataUrl ||
+      Math.abs(x.x - y.x) > 1e-4 ||
+      Math.abs(x.y - y.y) > 1e-4 ||
+      Math.abs(x.width - y.width) > 1e-4
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface PageEditorModalProps {
   page: StoredPage;
@@ -79,6 +117,7 @@ export function PageEditorModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const renderCounterRef = useRef(0);
   const didAutoDetectRef = useRef(false);
+  const isFullResPreviewRef = useRef(true);
 
   const [tab, setTab] = useState<EditorTab>(initialTab);
   const [draftQuad, setDraftQuad] = useState<CropQuad>(page.cropQuad ?? DEFAULT_INSET_QUAD);
@@ -88,6 +127,9 @@ export function PageEditorModal({
   const [draftSignatures, setDraftSignatures] = useState<SignaturePlacement[]>(
     page.signatures ?? [],
   );
+
+  // Cache sumber pratinjau ukuran layar (maks 960 px) agar ganti filter/rotasi instan.
+  const [previewSourceBlob, setPreviewSourceBlob] = useState<Blob | null>(null);
 
   // Blob dasar tanpa tanda tangan (untuk latar tab Tanda Tangan & pratinjau cepat).
   const [baseProcessedBlob, setBaseProcessedBlob] = useState<Blob | null>(page.processedBlob);
@@ -117,28 +159,65 @@ export function PageEditorModal({
     return subscribeOpenCvStatus(setOpenCvStatus);
   }, []);
 
-  // Render dasar non-destructive (crop + rotation + filter) setiap kali parameter berubah.
+  // Buat cache resolusi layar sekali saat modal dibuka untuk mempercepat pratinjau filter ~4x.
+  useEffect(() => {
+    let cancelled = false;
+    createThumbnailBlob(page.originalBlob, EDITOR_PREVIEW_MAX_SIDE, EDITOR_PREVIEW_QUALITY)
+      .then((cached) => {
+        if (!cancelled) {
+          setPreviewSourceBlob(cached);
+        }
+      })
+      .catch(() => {
+        // Jika gagal membuat cache pratinjau, fallback memakai originalBlob dengan batas maxSide.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page.originalBlob]);
+
+  // Render pratinjau cepat (960 px) setiap kali parameter berubah; skip jika identik dengan data tersimpan.
   useEffect(() => {
     if (tab === 'crop') return;
-    let cancelled = false;
-    const reqId = ++renderCounterRef.current;
-
     const activeQuad = hasCustomCrop ? draftQuad : null;
+    const matchesSavedPage =
+      areQuadsEqual(activeQuad, page.cropQuad) &&
+      draftRotation === page.rotation &&
+      draftFilter === page.filter &&
+      areSignaturesEqual(draftSignatures, page.signatures ?? []);
+
+    if (matchesSavedPage) {
+      setBaseProcessedBlob(page.processedBlob);
+      setFinalPreviewBlob(page.processedBlob);
+      isFullResPreviewRef.current = true;
+      setIsRendering(false);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const reqId = ++renderCounterRef.current;
+    isFullResPreviewRef.current = false;
+
+    const sourceForPreview = previewSourceBlob ?? page.originalBlob;
+
     if (!activeQuad && draftRotation === 0 && draftFilter === 'original') {
       setBaseProcessedBlob(null);
       if (draftSignatures.length === 0) {
         setFinalPreviewBlob(null);
+        isFullResPreviewRef.current = true;
         setIsRendering(false);
         return;
       }
       setIsRendering(true);
-      compositeSignaturesOnBlob(page.originalBlob, draftSignatures, 0.88)
+      compositeSignaturesOnBlob(sourceForPreview, draftSignatures, EDITOR_PREVIEW_QUALITY)
         .then((blob) => {
           if (!cancelled && reqId === renderCounterRef.current) {
             setFinalPreviewBlob(blob);
           }
         })
         .catch((error) => {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
           if (!cancelled && reqId === renderCounterRef.current) {
             setErrorMessage(
               error instanceof Error ? error.message : 'Gagal menampilkan tanda tangan.',
@@ -152,17 +231,20 @@ export function PageEditorModal({
         });
       return () => {
         cancelled = true;
+        controller.abort();
       };
     }
 
     setIsRendering(true);
     setErrorMessage(null);
 
-    processPageNonDestructive(page.originalBlob, {
+    processPageNonDestructive(sourceForPreview, {
       cropQuad: activeQuad,
       rotation: draftRotation,
       filter: draftFilter,
-      quality: 0.88,
+      maxSide: EDITOR_PREVIEW_MAX_SIDE,
+      quality: EDITOR_PREVIEW_QUALITY,
+      signal: controller.signal,
     })
       .then(async (baseBlob) => {
         if (cancelled || reqId !== renderCounterRef.current) return;
@@ -170,13 +252,18 @@ export function PageEditorModal({
         if (tab === 'signature' || draftSignatures.length === 0) {
           setFinalPreviewBlob(baseBlob);
         } else {
-          const composited = await compositeSignaturesOnBlob(baseBlob, draftSignatures, 0.88);
+          const composited = await compositeSignaturesOnBlob(
+            baseBlob,
+            draftSignatures,
+            EDITOR_PREVIEW_QUALITY,
+          );
           if (!cancelled && reqId === renderCounterRef.current) {
             setFinalPreviewBlob(composited);
           }
         }
       })
       .catch((error) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
         if (!cancelled && reqId === renderCounterRef.current) {
           setErrorMessage(
             error instanceof Error ? error.message : 'Gagal memproses tampilan halaman.',
@@ -191,8 +278,23 @@ export function PageEditorModal({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [draftFilter, draftQuad, draftRotation, draftSignatures, hasCustomCrop, page.originalBlob, tab]);
+  }, [
+    draftFilter,
+    draftQuad,
+    draftRotation,
+    draftSignatures,
+    hasCustomCrop,
+    page.cropQuad,
+    page.filter,
+    page.originalBlob,
+    page.processedBlob,
+    page.rotation,
+    page.signatures,
+    previewSourceBlob,
+    tab,
+  ]);
 
   const handleAutoDetect = useCallback(async () => {
     setIsDetecting(true);
@@ -270,33 +372,33 @@ export function PageEditorModal({
     setErrorMessage(null);
     try {
       const activeQuad = hasCustomCrop ? draftQuad : null;
+      const matchesSavedPage =
+        areQuadsEqual(activeQuad, page.cropQuad) &&
+        draftRotation === page.rotation &&
+        draftFilter === page.filter &&
+        areSignaturesEqual(draftSignatures, page.signatures ?? []);
+
+      if (matchesSavedPage) {
+        dialogRef.current?.close();
+        return;
+      }
+
       const needsProcessing =
         activeQuad !== null ||
         draftRotation !== 0 ||
         draftFilter !== 'original' ||
         draftSignatures.length > 0;
 
-      let finalBlob: Blob | null = null;
-      if (needsProcessing) {
-        if (tab === 'filter' && finalPreviewBlob && !isRendering) {
-          finalBlob = finalPreviewBlob;
-        } else {
-          finalBlob = await processPageNonDestructive(page.originalBlob, {
-            cropQuad: activeQuad,
-            rotation: draftRotation,
-            filter: draftFilter,
-            signatures: draftSignatures,
-            quality: 0.9,
-          });
-        }
-      }
+      // Jika pratinjau masih resolusi layar (960 px), biarkan store merender resolusi penuh 2000 px sekaligus thumbnail.
+      const reusableBlob =
+        needsProcessing && isFullResPreviewRef.current && !isRendering ? finalPreviewBlob : null;
 
       const ok = await onSave({
         cropQuad: activeQuad,
         rotation: draftRotation,
         filter: draftFilter,
         signatures: draftSignatures,
-        processedBlob: finalBlob,
+        processedBlob: reusableBlob,
       });
       if (ok) {
         dialogRef.current?.close();
@@ -397,7 +499,7 @@ export function PageEditorModal({
           <button
             type="button"
             onClick={() => void handleSave()}
-            disabled={isSaving || isRendering || isDetecting || isApplyingAll}
+            disabled={isSaving || isDetecting || isApplyingAll}
             className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-sm font-semibold text-white transition hover:bg-teal-500 active:bg-teal-700 disabled:opacity-50"
           >
             {isSaving ? (
@@ -547,7 +649,7 @@ export function PageEditorModal({
                   <button
                     type="button"
                     onClick={() => handleRotate(270)}
-                    disabled={isRendering || isSaving || isApplyingAll}
+                    disabled={isSaving || isApplyingAll}
                     aria-label="Putar 90 derajat ke kiri"
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 transition hover:bg-slate-100 disabled:opacity-50"
                   >
@@ -556,7 +658,7 @@ export function PageEditorModal({
                   <button
                     type="button"
                     onClick={() => handleRotate(90)}
-                    disabled={isRendering || isSaving || isApplyingAll}
+                    disabled={isSaving || isApplyingAll}
                     aria-label="Putar 90 derajat ke kanan"
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 transition hover:bg-slate-100 disabled:opacity-50"
                   >
@@ -568,7 +670,7 @@ export function PageEditorModal({
               <FilterBar
                 activeFilter={draftFilter}
                 onSelectFilter={setDraftFilter}
-                isProcessing={isRendering || isSaving || isApplyingAll}
+                isProcessing={isSaving || isApplyingAll}
                 openCvStatus={openCvStatus}
               />
             </>

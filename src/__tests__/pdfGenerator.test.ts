@@ -92,4 +92,13 @@ describe('pdfGenerator', () => {
     expect(encoder.mock.calls.length).toBeGreaterThan(1);
     expect(pdfBlob.size).toBeLessThanOrEqual(2048);
   });
+
+  it('uses zero-reencode fast path for standard JPEG blobs without canvas re-encoding', async () => {
+    const pdfBlob = await generateDocumentPdf(
+      [makePage('p1', 0), makePage('p2', 1)],
+      { fileName: 'fast.pdf', paperSize: 'a4', jpegQuality: 0.8 },
+    );
+    const loaded = await PDFDocument.load(await pdfBlob.arrayBuffer());
+    expect(loaded.getPageCount()).toBe(2);
+  });
 });

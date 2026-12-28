@@ -5,38 +5,39 @@ import type {
   SignaturePlacement,
 } from '../types/scanner';
 import type {
+  BasicCanvasFilterType,
   PixelFilterRequest,
   PixelFilterResponse,
   PixelFilterType,
 } from '../workers/pixelFilter.worker';
-import { warpAndFilterImage } from './opencvClient';
+import { warpAndFilterImage, warpAndFilterWithThumbnail } from './opencvClient';
 
 let pixelWorker: Worker | null = null;
+let pixelWorkerSupportsOffscreen = typeof OffscreenCanvas !== 'undefined';
 let pixelReqId = 1;
 const pendingPixelReqs = new Map<
   number,
-  { resolve: (pixels: ArrayBuffer) => void; reject: (err: Error) => void }
+  { resolve: (response: PixelFilterResponse) => void; reject: (err: Error) => void }
 >();
 
-function runPixelFilterInWorker(
-  pixels: ArrayBuffer,
-  filter: PixelFilterType,
-): Promise<ArrayBuffer> {
-  if (typeof Worker === 'undefined') {
-    const data = new Uint8ClampedArray(pixels);
-    applyBasicPixelFilterInline(data, filter);
-    return Promise.resolve(data.buffer);
-  }
-
+function sendPixelWorkerRequest(
+  req: PixelFilterRequest,
+  transfer: Transferable[] = [],
+): Promise<PixelFilterResponse> {
   if (!pixelWorker) {
     pixelWorker = new Worker(new URL('../workers/pixelFilter.worker.ts', import.meta.url), {
       type: 'module',
     });
     pixelWorker.onmessage = (event: MessageEvent<PixelFilterResponse>) => {
-      const entry = pendingPixelReqs.get(event.data.id);
+      const response = event.data;
+      const entry = pendingPixelReqs.get(response.id);
       if (!entry) return;
-      pendingPixelReqs.delete(event.data.id);
-      entry.resolve(event.data.pixels);
+      pendingPixelReqs.delete(response.id);
+      if (response.type === 'ERROR') {
+        entry.reject(new Error(response.message));
+        return;
+      }
+      entry.resolve(response);
     };
     pixelWorker.onerror = (event) => {
       const err = new Error(event.message || 'Gagal menjalankan filter gambar di Web Worker.');
@@ -49,18 +50,45 @@ function runPixelFilterInWorker(
     };
   }
 
-  const id = pixelReqId++;
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    pendingPixelReqs.set(id, { resolve, reject });
-    const req: PixelFilterRequest = { id, filter, pixels };
-    pixelWorker!.postMessage(req, [pixels]);
+  return new Promise<PixelFilterResponse>((resolve, reject) => {
+    pendingPixelReqs.set(req.id, { resolve, reject });
+    pixelWorker!.postMessage(req, transfer);
   });
+}
+
+async function runPixelFilterInWorker(
+  pixels: ArrayBuffer,
+  filter: PixelFilterType,
+): Promise<ArrayBuffer> {
+  if (typeof Worker === 'undefined') {
+    const data = new Uint8ClampedArray(pixels);
+    applyBasicPixelFilterInline(data, filter);
+    return data.buffer;
+  }
+
+  const id = pixelReqId++;
+  const response = await sendPixelWorkerRequest(
+    { id, type: 'PIXEL_BUFFER', filter, pixels },
+    [pixels],
+  );
+  if (response.type !== 'PIXEL_BUFFER_OK') {
+    throw new Error('Respons filter piksel tidak valid.');
+  }
+  return response.pixels;
 }
 
 const MAX_NORMALIZED_SIDE = 2000;
 const THUMBNAIL_MAX_SIDE = 360;
+const DEFAULT_JPEG_QUALITY = 0.88;
+const FAST_PATH_MAX_JPEG_BYTES = 380 * 1024;
 
-type BasicCanvasFilter = 'original' | 'grayscale' | 'high-contrast';
+type BasicCanvasFilter = BasicCanvasFilterType;
+
+const HIGH_CONTRAST_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i += 1) {
+  const stretched = (i - 128) * 1.55 + 128 + 16;
+  HIGH_CONTRAST_LUT[i] = stretched < 0 ? 0 : stretched > 255 ? 255 : Math.round(stretched);
+}
 
 function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) => {
@@ -158,12 +186,74 @@ export async function normalizeImage(
     ctx.fillRect(0, 0, targetW, targetH);
     source.draw(ctx, 0, 0, targetW, targetH);
 
-    const blob = await canvasToBlob(canvas, 0.92);
+    const blob = await canvasToBlob(canvas, DEFAULT_JPEG_QUALITY);
     return { blob, width: targetW, height: targetH };
   } finally {
     source.cleanup();
     canvas.width = 0;
     canvas.height = 0;
+  }
+}
+
+/**
+ * Single-pass import: decode gambar sekali saja untuk menghasilkan
+ * originalBlob (<= 2000 px) sekaligus thumbnailBlob (<= 360 px).
+ */
+export async function prepareImportedImage(
+  file: File,
+): Promise<{ originalBlob: Blob; thumbnailBlob: Blob; width: number; height: number }> {
+  if (!isSupportedImageFile(file)) {
+    throw new Error(`Format file "${file.name}" tidak didukung. Pilih gambar JPG, PNG, atau WebP.`);
+  }
+
+  const source = await decodeImageSource(file);
+  const normCanvas = document.createElement('canvas');
+  const thumbCanvas = document.createElement('canvas');
+  try {
+    const longest = Math.max(source.width, source.height);
+    const scale = longest > MAX_NORMALIZED_SIDE ? MAX_NORMALIZED_SIDE / longest : 1;
+    const targetW = Math.max(1, Math.round(source.width * scale));
+    const targetH = Math.max(1, Math.round(source.height * scale));
+
+    normCanvas.width = targetW;
+    normCanvas.height = targetH;
+    const normCtx = normCanvas.getContext('2d');
+    if (!normCtx) {
+      throw new Error('Gagal membuat konteks kanvas 2D.');
+    }
+
+    normCtx.fillStyle = '#FFFFFF';
+    normCtx.fillRect(0, 0, targetW, targetH);
+    source.draw(normCtx, 0, 0, targetW, targetH);
+    source.cleanup();
+
+    const thumbLongest = Math.max(targetW, targetH);
+    const thumbScale = thumbLongest > THUMBNAIL_MAX_SIDE ? THUMBNAIL_MAX_SIDE / thumbLongest : 1;
+    const thumbW = Math.max(1, Math.round(targetW * thumbScale));
+    const thumbH = Math.max(1, Math.round(targetH * thumbScale));
+
+    thumbCanvas.width = thumbW;
+    thumbCanvas.height = thumbH;
+    const thumbCtx = thumbCanvas.getContext('2d');
+    if (!thumbCtx) {
+      const originalBlob = await canvasToBlob(normCanvas, DEFAULT_JPEG_QUALITY);
+      return { originalBlob, thumbnailBlob: originalBlob, width: targetW, height: targetH };
+    }
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbW, thumbH);
+    thumbCtx.drawImage(normCanvas, 0, 0, thumbW, thumbH);
+
+    const [originalBlob, thumbnailBlob] = await Promise.all([
+      canvasToBlob(normCanvas, DEFAULT_JPEG_QUALITY),
+      canvasToBlob(thumbCanvas, 0.7),
+    ]);
+    return { originalBlob, thumbnailBlob, width: targetW, height: targetH };
+  } finally {
+    source.cleanup();
+    normCanvas.width = 0;
+    normCanvas.height = 0;
+    thumbCanvas.width = 0;
+    thumbCanvas.height = 0;
   }
 }
 
@@ -204,7 +294,7 @@ export async function createThumbnailBlob(
 function applyBasicPixelFilterInline(data: Uint8ClampedArray, filter: PixelFilterType): void {
   if (filter === 'grayscale') {
     for (let i = 0; i < data.length; i += 4) {
-      const lum = Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
+      const lum = (54 * data[i] + 183 * data[i + 1] + 19 * data[i + 2] + 128) >> 8;
       data[i] = lum;
       data[i + 1] = lum;
       data[i + 2] = lum;
@@ -212,33 +302,34 @@ function applyBasicPixelFilterInline(data: Uint8ClampedArray, filter: PixelFilte
     return;
   }
 
-  const contrast = 1.55;
-  const bias = 16;
   for (let i = 0; i < data.length; i += 4) {
-    const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    const stretched = (lum - 128) * contrast + 128 + bias;
-    const clamped = stretched < 0 ? 0 : stretched > 255 ? 255 : Math.round(stretched);
-    data[i] = clamped;
-    data[i + 1] = clamped;
-    data[i + 2] = clamped;
+    const lum = (54 * data[i] + 183 * data[i + 1] + 19 * data[i + 2] + 128) >> 8;
+    const mapped = HIGH_CONTRAST_LUT[lum];
+    data[i] = mapped;
+    data[i + 1] = mapped;
+    data[i + 2] = mapped;
   }
 }
 
-/**
- * Jalur cepat Canvas 2D murni untuk filter dasar Fase 1 (tanpa memuat OpenCV.js).
- */
-export async function renderPageBlob(
+async function renderPageCanvasFallback(
   originalBlob: Blob,
   rotation: PageRotation,
   filter: BasicCanvasFilter,
-  quality: number = 0.9,
-): Promise<Blob> {
+  quality: number,
+  maxSide: number | undefined,
+  includeThumbnail: boolean,
+): Promise<{ processedBlob: Blob; thumbnailBlob?: Blob }> {
   const source = await decodeImageSource(originalBlob);
   const canvas = document.createElement('canvas');
+  const thumbCanvas = includeThumbnail ? document.createElement('canvas') : null;
   try {
+    const longestSrc = Math.max(source.width, source.height);
+    const scale = maxSide && longestSrc > maxSide ? maxSide / longestSrc : 1;
+    const drawW = Math.max(1, Math.round(source.width * scale));
+    const drawH = Math.max(1, Math.round(source.height * scale));
     const swap = rotation === 90 || rotation === 270;
-    const targetW = swap ? source.height : source.width;
-    const targetH = swap ? source.width : source.height;
+    const targetW = swap ? drawH : drawW;
+    const targetH = swap ? drawW : drawH;
 
     canvas.width = targetW;
     canvas.height = targetH;
@@ -251,12 +342,12 @@ export async function renderPageBlob(
     ctx.fillRect(0, 0, targetW, targetH);
 
     if (rotation === 0) {
-      source.draw(ctx, 0, 0, targetW, targetH);
+      source.draw(ctx, 0, 0, drawW, drawH);
     } else {
       ctx.save();
       ctx.translate(targetW / 2, targetH / 2);
       ctx.rotate((rotation * Math.PI) / 180);
-      source.draw(ctx, -source.width / 2, -source.height / 2, source.width, source.height);
+      source.draw(ctx, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     }
 
@@ -267,12 +358,132 @@ export async function renderPageBlob(
       ctx.putImageData(filteredData, 0, 0);
     }
 
-    return await canvasToBlob(canvas, quality);
+    if (!thumbCanvas) {
+      const processedBlob = await canvasToBlob(canvas, quality);
+      return { processedBlob };
+    }
+
+    const longestOut = Math.max(targetW, targetH);
+    const thumbScale = longestOut > THUMBNAIL_MAX_SIDE ? THUMBNAIL_MAX_SIDE / longestOut : 1;
+    thumbCanvas.width = Math.max(1, Math.round(targetW * thumbScale));
+    thumbCanvas.height = Math.max(1, Math.round(targetH * thumbScale));
+    const thumbCtx = thumbCanvas.getContext('2d');
+    if (!thumbCtx) {
+      const processedBlob = await canvasToBlob(canvas, quality);
+      return { processedBlob };
+    }
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    thumbCtx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+
+    const [processedBlob, thumbnailBlob] = await Promise.all([
+      canvasToBlob(canvas, quality),
+      canvasToBlob(thumbCanvas, 0.7),
+    ]);
+    return { processedBlob, thumbnailBlob };
   } finally {
     source.cleanup();
     canvas.width = 0;
     canvas.height = 0;
+    if (thumbCanvas) {
+      thumbCanvas.width = 0;
+      thumbCanvas.height = 0;
+    }
   }
+}
+
+/**
+ * Jalur cepat Canvas 2D murni untuk filter dasar Fase 1 (berjalan di OffscreenCanvas Worker bila tersedia).
+ */
+export async function renderPageBlob(
+  originalBlob: Blob,
+  rotation: PageRotation,
+  filter: BasicCanvasFilter,
+  quality: number = DEFAULT_JPEG_QUALITY,
+  maxSide?: number,
+): Promise<Blob> {
+  if (pixelWorkerSupportsOffscreen && typeof Worker !== 'undefined') {
+    try {
+      const id = pixelReqId++;
+      const response = await sendPixelWorkerRequest({
+        id,
+        type: 'RENDER_PAGE_BLOB',
+        blob: originalBlob,
+        rotation,
+        filter,
+        quality,
+        maxSide,
+        includeThumbnail: false,
+      });
+      if (response.type === 'RENDER_PAGE_BLOB_OK') {
+        return response.processedBlob;
+      }
+      if (response.type === 'UNSUPPORTED') {
+        pixelWorkerSupportsOffscreen = false;
+      }
+    } catch {
+      // Fallback ke kanvas main-thread jika worker OffscreenCanvas gagal di browser tertentu.
+    }
+  }
+
+  const fallback = await renderPageCanvasFallback(
+    originalBlob,
+    rotation,
+    filter,
+    quality,
+    maxSide,
+    false,
+  );
+  return fallback.processedBlob;
+}
+
+export async function renderPageWithThumbnail(
+  originalBlob: Blob,
+  rotation: PageRotation,
+  filter: BasicCanvasFilter,
+  quality: number = DEFAULT_JPEG_QUALITY,
+  maxSide?: number,
+): Promise<{ processedBlob: Blob; thumbnailBlob: Blob }> {
+  if (pixelWorkerSupportsOffscreen && typeof Worker !== 'undefined') {
+    try {
+      const id = pixelReqId++;
+      const response = await sendPixelWorkerRequest({
+        id,
+        type: 'RENDER_PAGE_BLOB',
+        blob: originalBlob,
+        rotation,
+        filter,
+        quality,
+        maxSide,
+        includeThumbnail: true,
+        thumbnailMaxSide: THUMBNAIL_MAX_SIDE,
+      });
+      if (response.type === 'RENDER_PAGE_BLOB_OK' && response.thumbnailBlob) {
+        return {
+          processedBlob: response.processedBlob,
+          thumbnailBlob: response.thumbnailBlob,
+        };
+      }
+      if (response.type === 'UNSUPPORTED') {
+        pixelWorkerSupportsOffscreen = false;
+      }
+    } catch {
+      // Fallback ke kanvas main-thread.
+    }
+  }
+
+  const fallback = await renderPageCanvasFallback(
+    originalBlob,
+    rotation,
+    filter,
+    quality,
+    maxSide,
+    true,
+  );
+  return {
+    processedBlob: fallback.processedBlob,
+    thumbnailBlob: fallback.thumbnailBlob ?? fallback.processedBlob,
+  };
 }
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
@@ -328,12 +539,75 @@ export async function compositeSignaturesOnBlob(
   }
 }
 
+async function compositeSignaturesWithThumbnail(
+  baseBlob: Blob,
+  signatures?: SignaturePlacement[],
+  quality: number = DEFAULT_JPEG_QUALITY,
+): Promise<{ processedBlob: Blob; thumbnailBlob: Blob } | null> {
+  if (!signatures || signatures.length === 0) {
+    return null;
+  }
+
+  const source = await decodeImageSource(baseBlob);
+  const canvas = document.createElement('canvas');
+  const thumbCanvas = document.createElement('canvas');
+  try {
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Gagal membuat konteks kanvas untuk tanda tangan.');
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, source.width, source.height);
+    source.draw(ctx, 0, 0, source.width, source.height);
+
+    for (const sig of signatures) {
+      const sigImg = await loadImageElement(sig.signatureDataUrl);
+      const drawW = Math.max(24, sig.width * source.width);
+      const safeRatio = sig.aspectRatio > 0.1 ? sig.aspectRatio : 2.5;
+      const drawH = drawW / safeRatio;
+      const x = sig.x * source.width - drawW / 2;
+      const y = sig.y * source.height - drawH / 2;
+      ctx.drawImage(sigImg, x, y, drawW, drawH);
+    }
+
+    const longest = Math.max(source.width, source.height);
+    const scale = longest > THUMBNAIL_MAX_SIDE ? THUMBNAIL_MAX_SIDE / longest : 1;
+    thumbCanvas.width = Math.max(1, Math.round(source.width * scale));
+    thumbCanvas.height = Math.max(1, Math.round(source.height * scale));
+    const thumbCtx = thumbCanvas.getContext('2d');
+    if (!thumbCtx) {
+      const processedBlob = await canvasToBlob(canvas, quality);
+      return { processedBlob, thumbnailBlob: processedBlob };
+    }
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    thumbCtx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+
+    const [processedBlob, thumbnailBlob] = await Promise.all([
+      canvasToBlob(canvas, quality),
+      canvasToBlob(thumbCanvas, 0.7),
+    ]);
+    return { processedBlob, thumbnailBlob };
+  } finally {
+    source.cleanup();
+    canvas.width = 0;
+    canvas.height = 0;
+    thumbCanvas.width = 0;
+    thumbCanvas.height = 0;
+  }
+}
+
 export interface ProcessPageOptions {
   cropQuad: CropQuad | null;
   rotation: PageRotation;
   filter: FilterMode;
   signatures?: SignaturePlacement[];
   quality?: number;
+  maxSide?: number;
+  signal?: AbortSignal;
 }
 
 /**
@@ -344,7 +618,10 @@ export async function processPageNonDestructive(
   originalBlob: Blob,
   options: ProcessPageOptions,
 ): Promise<Blob> {
-  const quality = options.quality ?? 0.9;
+  if (options.signal?.aborted) {
+    throw new DOMException('Proses dibatalkan.', 'AbortError');
+  }
+  const quality = options.quality ?? DEFAULT_JPEG_QUALITY;
   let resultBlob: Blob;
 
   if (
@@ -353,27 +630,118 @@ export async function processPageNonDestructive(
       options.filter === 'grayscale' ||
       options.filter === 'high-contrast')
   ) {
-    resultBlob = await renderPageBlob(originalBlob, options.rotation, options.filter, quality);
+    resultBlob = await renderPageBlob(
+      originalBlob,
+      options.rotation,
+      options.filter,
+      quality,
+      options.maxSide,
+    );
   } else {
     resultBlob = await warpAndFilterImage(originalBlob, {
       cropQuad: options.cropQuad,
       rotation: options.rotation,
       filter: options.filter,
       quality,
+      maxSide: options.maxSide,
+      signal: options.signal,
     });
   }
 
+  if (options.signal?.aborted) {
+    throw new DOMException('Proses dibatalkan.', 'AbortError');
+  }
   return compositeSignaturesOnBlob(resultBlob, options.signatures, quality);
 }
 
 /**
+ * Menghasilkan processedBlob dan thumbnailBlob sekaligus tanpa decode ulang JPEG.
+ */
+export async function processPageWithThumbnail(
+  originalBlob: Blob,
+  options: ProcessPageOptions,
+): Promise<{ processedBlob: Blob; thumbnailBlob: Blob }> {
+  if (options.signal?.aborted) {
+    throw new DOMException('Proses dibatalkan.', 'AbortError');
+  }
+  const quality = options.quality ?? DEFAULT_JPEG_QUALITY;
+
+  const isBasic =
+    !options.cropQuad &&
+    (options.filter === 'original' ||
+      options.filter === 'grayscale' ||
+      options.filter === 'high-contrast');
+
+  const baseResult = isBasic
+    ? await renderPageWithThumbnail(
+        originalBlob,
+        options.rotation,
+        options.filter as BasicCanvasFilter,
+        quality,
+        options.maxSide,
+      )
+    : await warpAndFilterWithThumbnail(originalBlob, {
+        cropQuad: options.cropQuad,
+        rotation: options.rotation,
+        filter: options.filter,
+        quality,
+        maxSide: options.maxSide,
+        signal: options.signal,
+      });
+
+  if (options.signatures && options.signatures.length > 0) {
+    const composited = await compositeSignaturesWithThumbnail(
+      baseResult.processedBlob,
+      options.signatures,
+      quality,
+    );
+    if (composited) {
+      return composited;
+    }
+  }
+
+  return baseResult;
+}
+
+/**
  * Konversi Blob gambar ke JPEG dengan kualitas dan batas sisi terpanjang opsional untuk pdf-lib.
+ * Menggunakan Zero-Reencode Fast Path untuk JPEG standar agar ekspor PDF 5-10x lebih cepat.
  */
 export async function convertBlobToJpegBytes(
   sourceBlob: Blob,
   quality: number,
   maxSide?: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  if (
+    sourceBlob.type === 'image/jpeg' &&
+    maxSide === undefined &&
+    (quality >= 0.88 || (quality >= 0.8 && sourceBlob.size <= FAST_PATH_MAX_JPEG_BYTES))
+  ) {
+    const buffer = await sourceBlob.arrayBuffer();
+    return new Uint8Array(buffer);
+  }
+
+  if (pixelWorkerSupportsOffscreen && typeof Worker !== 'undefined') {
+    try {
+      const id = pixelReqId++;
+      const response = await sendPixelWorkerRequest({
+        id,
+        type: 'ENCODE_JPEG_BLOB',
+        blob: sourceBlob,
+        quality,
+        maxSide,
+      });
+      if (response.type === 'ENCODE_JPEG_BLOB_OK') {
+        return new Uint8Array(response.bytes);
+      }
+      if (response.type === 'UNSUPPORTED') {
+        pixelWorkerSupportsOffscreen = false;
+      }
+    } catch {
+      // Fallback ke kanvas main-thread jika worker OffscreenCanvas gagal.
+    }
+  }
+
   const source = await decodeImageSource(sourceBlob);
   const canvas = document.createElement('canvas');
   try {

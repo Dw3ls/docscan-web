@@ -14,9 +14,10 @@ import {
 } from '../db/documentRepository';
 import {
   createThumbnailBlob,
-  normalizeImage,
-  processPageNonDestructive,
+  prepareImportedImage,
+  processPageWithThumbnail,
 } from '../services/imageProcessor';
+import { prewarmOpenCvInBackground } from '../services/opencvClient';
 import { extractPagesFromPdfFile } from '../services/pdfImportService';
 import type {
   CropQuad,
@@ -82,6 +83,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         }
         setActiveDocument(result.summary);
         setPages(result.pages);
+        prewarmOpenCvInBackground(true);
         return true;
       } catch (error) {
         reportError(error, 'Gagal membuka dokumen dari penyimpanan lokal.');
@@ -119,22 +121,24 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           onSummaryUpdated?.(created);
         }
 
-        const prepared: Array<Omit<StoredPage, 'order'>> = [];
+        const preparedSlots: Array<Array<Omit<StoredPage, 'order'>>> = new Array(files.length);
         const skippedErrors: string[] = [];
+        let completedFiles = 0;
 
+        // Proses maksimal 2 gambar sekaligus dengan single-pass decode+thumbnail agar impor jauh lebih cepat.
+        const imageTasks: Array<{ index: number; file: File }> = [];
         for (let i = 0; i < files.length; i += 1) {
           const file = files[i];
-          setImportProgress({ current: i + 1, total: files.length });
-          const isPdf =
-            file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-          try {
-            if (isPdf) {
+          const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+          if (isPdf) {
+            try {
               const extractedBlobs = await extractPagesFromPdfFile(file, (pg, totalPg) => {
                 setImportProgress({ current: pg, total: totalPg });
               });
+              const pdfPages: Array<Omit<StoredPage, 'order'>> = [];
               for (const originalBlob of extractedBlobs) {
                 const thumbnailBlob = await createThumbnailBlob(originalBlob);
-                prepared.push({
+                pdfPages.push({
                   id: generateId(),
                   documentId: docId,
                   originalBlob,
@@ -147,28 +151,53 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
                   createdAt: Date.now(),
                 });
               }
-            } else {
-              const { blob: originalBlob } = await normalizeImage(file);
-              const thumbnailBlob = await createThumbnailBlob(originalBlob);
-              prepared.push({
-                id: generateId(),
-                documentId: docId,
-                originalBlob,
-                processedBlob: null,
-                thumbnailBlob,
-                rotation: 0,
-                filter: 'original',
-                cropQuad: null,
-                signatures: [],
-                createdAt: Date.now(),
-              });
+              preparedSlots[i] = pdfPages;
+            } catch (err) {
+              skippedErrors.push(
+                err instanceof Error ? err.message : `Gagal memproses "${file.name}".`,
+              );
             }
-          } catch (err) {
-            skippedErrors.push(
-              err instanceof Error ? err.message : `Gagal memproses "${file.name}".`,
-            );
+            completedFiles += 1;
+            setImportProgress({ current: completedFiles, total: files.length });
+          } else {
+            imageTasks.push({ index: i, file });
           }
         }
+
+        const IMPORT_CONCURRENCY = 2;
+        for (let start = 0; start < imageTasks.length; start += IMPORT_CONCURRENCY) {
+          const chunk = imageTasks.slice(start, start + IMPORT_CONCURRENCY);
+          await Promise.all(
+            chunk.map(async ({ index, file }) => {
+              try {
+                const { originalBlob, thumbnailBlob } = await prepareImportedImage(file);
+                preparedSlots[index] = [
+                  {
+                    id: generateId(),
+                    documentId: docId,
+                    originalBlob,
+                    processedBlob: null,
+                    thumbnailBlob,
+                    rotation: 0,
+                    filter: 'original',
+                    cropQuad: null,
+                    signatures: [],
+                    createdAt: Date.now(),
+                  },
+                ];
+              } catch (err) {
+                skippedErrors.push(
+                  err instanceof Error ? err.message : `Gagal memproses "${file.name}".`,
+                );
+              } finally {
+                completedFiles += 1;
+                setImportProgress({ current: completedFiles, total: files.length });
+              }
+            }),
+          );
+        }
+
+        const prepared = preparedSlots.flat().filter(Boolean);
 
         let addedPages: StoredPage[] = [];
         if (prepared.length > 0) {
@@ -178,6 +207,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           setPages(result.pages);
           onSummaryUpdated?.(result.summary);
           addedPages = result.pages.filter((p) => addedIds.has(p.id));
+          prewarmOpenCvInBackground(true);
         }
 
         if (skippedErrors.length > 0) {
@@ -221,22 +251,28 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           setImportProgress({ current: i + 1, total: items.length });
           const hasQuad = item.detectedQuad !== null;
           let processedBlob: Blob | null = null;
+          let thumbnailBlob: Blob | null = null;
           const filter: FilterMode = hasQuad ? 'magic-color' : 'original';
 
           if (hasQuad) {
             try {
-              processedBlob = await processPageNonDestructive(item.blob, {
+              const rendered = await processPageWithThumbnail(item.blob, {
                 cropQuad: item.detectedQuad,
                 rotation: 0,
                 filter,
-                quality: 0.9,
+                quality: 0.88,
               });
+              processedBlob = rendered.processedBlob;
+              thumbnailBlob = rendered.thumbnailBlob;
             } catch {
               processedBlob = null;
+              thumbnailBlob = null;
             }
           }
 
-          const thumbnailBlob = await createThumbnailBlob(processedBlob ?? item.blob);
+          if (!thumbnailBlob) {
+            thumbnailBlob = await createThumbnailBlob(processedBlob ?? item.blob);
+          }
           prepared.push({
             id: generateId(),
             documentId: docId,
@@ -297,13 +333,15 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
       setBusyPageId(pageId);
       setErrorMessage(null);
       try {
-        const processedBlob = await processPageNonDestructive(target.originalBlob, {
-          cropQuad: target.cropQuad,
-          rotation: nextRotation,
-          filter: target.filter,
-          signatures: target.signatures,
-        });
-        const thumbnailBlob = await createThumbnailBlob(processedBlob);
+        const { processedBlob, thumbnailBlob } = await processPageWithThumbnail(
+          target.originalBlob,
+          {
+            cropQuad: target.cropQuad,
+            rotation: nextRotation,
+            filter: target.filter,
+            signatures: target.signatures,
+          },
+        );
 
         const result = await updateStoredPage(activeDocument.id, pageId, {
           processedBlob,
@@ -352,19 +390,21 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           edits.filter !== 'original' ||
           finalSignatures.length > 0;
 
-        const finalProcessedBlob =
-          edits.processedBlob ??
-          (needsProcessing
-            ? await processPageNonDestructive(target.originalBlob, {
-                cropQuad: edits.cropQuad,
-                rotation: edits.rotation,
-                filter: edits.filter,
-                signatures: finalSignatures,
-              })
-            : null);
-
-        const thumbnailSource = finalProcessedBlob ?? target.originalBlob;
-        const thumbnailBlob = await createThumbnailBlob(thumbnailSource);
+        let finalProcessedBlob: Blob | null = edits.processedBlob;
+        let thumbnailBlob: Blob;
+        if (!finalProcessedBlob && needsProcessing) {
+          const rendered = await processPageWithThumbnail(target.originalBlob, {
+            cropQuad: edits.cropQuad,
+            rotation: edits.rotation,
+            filter: edits.filter,
+            signatures: finalSignatures,
+          });
+          finalProcessedBlob = rendered.processedBlob;
+          thumbnailBlob = rendered.thumbnailBlob;
+        } else {
+          const thumbnailSource = finalProcessedBlob ?? target.originalBlob;
+          thumbnailBlob = await createThumbnailBlob(thumbnailSource);
+        }
 
         const result = await updateStoredPage(activeDocument.id, pageId, {
           processedBlob: finalProcessedBlob,
@@ -496,21 +536,25 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             signatures.length > 0;
 
           let processedBlob: Blob | null = null;
+          let thumbnailBlob: Blob;
           if (needsProcessing) {
             if (isOverride && currentPageOverride.processedBlob) {
               processedBlob = currentPageOverride.processedBlob;
+              thumbnailBlob = await createThumbnailBlob(processedBlob);
             } else {
-              processedBlob = await processPageNonDestructive(page.originalBlob, {
+              const rendered = await processPageWithThumbnail(page.originalBlob, {
                 cropQuad,
                 rotation,
                 filter,
                 signatures,
-                quality: 0.9,
+                quality: 0.88,
               });
+              processedBlob = rendered.processedBlob;
+              thumbnailBlob = rendered.thumbnailBlob;
             }
+          } else {
+            thumbnailBlob = await createThumbnailBlob(page.originalBlob);
           }
-
-          const thumbnailBlob = await createThumbnailBlob(processedBlob ?? page.originalBlob);
           updatedPages.push({
             ...page,
             cropQuad,
@@ -563,13 +607,15 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         for (const page of pages) {
           if (!idSet.has(page.id)) continue;
           const nextRotation = ((page.rotation + delta) % 360) as PageRotation;
-          const processedBlob = await processPageNonDestructive(page.originalBlob, {
-            cropQuad: page.cropQuad,
-            rotation: nextRotation,
-            filter: page.filter,
-            signatures: page.signatures,
-          });
-          const thumbnailBlob = await createThumbnailBlob(processedBlob);
+          const { processedBlob, thumbnailBlob } = await processPageWithThumbnail(
+            page.originalBlob,
+            {
+              cropQuad: page.cropQuad,
+              rotation: nextRotation,
+              filter: page.filter,
+              signatures: page.signatures,
+            },
+          );
           updatedPages.push({
             ...page,
             rotation: nextRotation,
@@ -603,16 +649,21 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             page.rotation !== 0 ||
             filter !== 'original' ||
             signatures.length > 0;
-          const processedBlob = needsProcessing
-            ? await processPageNonDestructive(page.originalBlob, {
-                cropQuad: page.cropQuad,
-                rotation: page.rotation,
-                filter,
-                signatures,
-                quality: 0.9,
-              })
-            : null;
-          const thumbnailBlob = await createThumbnailBlob(processedBlob ?? page.originalBlob);
+          let processedBlob: Blob | null = null;
+          let thumbnailBlob: Blob;
+          if (needsProcessing) {
+            const rendered = await processPageWithThumbnail(page.originalBlob, {
+              cropQuad: page.cropQuad,
+              rotation: page.rotation,
+              filter,
+              signatures,
+              quality: 0.88,
+            });
+            processedBlob = rendered.processedBlob;
+            thumbnailBlob = rendered.thumbnailBlob;
+          } else {
+            thumbnailBlob = await createThumbnailBlob(page.originalBlob);
+          }
           updatedPages.push({
             ...page,
             filter,

@@ -206,18 +206,117 @@ function findBestQuadFromEdgeMap(
   }
 }
 
+function supportsOffscreenWorker(): boolean {
+  return typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function';
+}
+
+async function decodeBitmapInWorker(blob: Blob): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  } catch {
+    return createImageBitmap(blob);
+  }
+}
+
+async function decodeBlobToRgbaInWorker(
+  blob: Blob,
+  maxSide?: number,
+): Promise<{ width: number; height: number; pixels: ArrayBuffer }> {
+  const bitmap = await decodeBitmapInWorker(blob);
+  let canvas: OffscreenCanvas | null = null;
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const scale = maxSide && longest > maxSide ? maxSide / longest : 1;
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    canvas = new OffscreenCanvas(targetW, targetH);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Gagal membuat konteks OffscreenCanvas di worker.');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    const imageData = ctx.getImageData(0, 0, targetW, targetH);
+    return {
+      width: imageData.width,
+      height: imageData.height,
+      pixels: imageData.data.buffer,
+    };
+  } finally {
+    bitmap.close();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+}
+
+async function encodeRgbaToBlobsInWorker(
+  width: number,
+  height: number,
+  pixels: ArrayBuffer,
+  quality: number,
+  includeThumbnail: boolean = false,
+  thumbnailMaxSide: number = 360,
+): Promise<{ processedBlob: Blob; thumbnailBlob?: Blob }> {
+  const outCanvas = new OffscreenCanvas(width, height);
+  let thumbCanvas: OffscreenCanvas | null = null;
+  try {
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) {
+      throw new Error('Gagal membuat konteks OffscreenCanvas untuk menulis hasil.');
+    }
+    const imageData = new ImageData(new Uint8ClampedArray(pixels), width, height);
+    outCtx.putImageData(imageData, 0, 0);
+
+    if (!includeThumbnail) {
+      const processedBlob = await outCanvas.convertToBlob({ type: 'image/jpeg', quality });
+      return { processedBlob };
+    }
+
+    const longest = Math.max(width, height);
+    const scale = longest > thumbnailMaxSide ? thumbnailMaxSide / longest : 1;
+    const thumbW = Math.max(1, Math.round(width * scale));
+    const thumbH = Math.max(1, Math.round(height * scale));
+    thumbCanvas = new OffscreenCanvas(thumbW, thumbH);
+    const thumbCtx = thumbCanvas.getContext('2d');
+    if (!thumbCtx) {
+      const processedBlob = await outCanvas.convertToBlob({ type: 'image/jpeg', quality });
+      return { processedBlob };
+    }
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbW, thumbH);
+    thumbCtx.drawImage(outCanvas, 0, 0, thumbW, thumbH);
+
+    const [processedBlob, thumbnailBlob] = await Promise.all([
+      outCanvas.convertToBlob({ type: 'image/jpeg', quality }),
+      thumbCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 }),
+    ]);
+    return { processedBlob, thumbnailBlob };
+  } finally {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+    if (thumbCanvas) {
+      thumbCanvas.width = 0;
+      thumbCanvas.height = 0;
+    }
+  }
+}
+
 function detectQuad(
   cv: CvModule,
   width: number,
   height: number,
   pixels: ArrayBuffer,
+  fastMode: boolean = false,
 ): { quad: CropQuad; detected: boolean } {
   const scope = new MatScope();
   try {
     const raw = new Uint8ClampedArray(pixels);
     const src = scope.track(cv.matFromArray(height, width, cv.CV_8UC4, raw));
 
-    const maxSide = 600;
+    const maxSide = fastMode ? 256 : 600;
     const scale = Math.max(width, height) > maxSide ? maxSide / Math.max(width, height) : 1;
     const workW = Math.max(32, Math.round(width * scale));
     const workH = Math.max(32, Math.round(height * scale));
@@ -241,7 +340,7 @@ function detectQuad(
     // Pass 1: Canny standar
     const edges1 = scope.track(new cv.Mat());
     const dilated1 = scope.track(new cv.Mat());
-    cv.Canny(blurred, edges1, 50, 150);
+    cv.Canny(blurred, edges1, fastMode ? 45 : 50, fastMode ? 135 : 150);
     cv.dilate(edges1, dilated1, kernel);
     const result1 = findBestQuadFromEdgeMap(cv, dilated1, imgArea, workW, workH);
     if (result1) {
@@ -256,6 +355,10 @@ function detectQuad(
     const result2 = findBestQuadFromEdgeMap(cv, dilated2, imgArea, workW, workH);
     if (result2) {
       return { quad: result2.quad, detected: true };
+    }
+
+    if (fastMode) {
+      return { quad: DEFAULT_INSET_QUAD, detected: false };
     }
 
     // Pass 3: Threshold Otsu sebelum Canny sebagai fallback terakhir
@@ -441,7 +544,11 @@ self.onmessage = async (event: MessageEvent<OpenCvWorkerRequest>) => {
   try {
     if (message.type === 'INIT') {
       await ensureOpenCv(message.scriptUrl);
-      const response: OpenCvWorkerResponse = { id: message.id, type: 'INIT_OK' };
+      const response: OpenCvWorkerResponse = {
+        id: message.id,
+        type: 'INIT_OK',
+        supportsBlobPipeline: supportsOffscreenWorker(),
+      };
       self.postMessage(response);
       return;
     }
@@ -451,7 +558,33 @@ self.onmessage = async (event: MessageEvent<OpenCvWorkerRequest>) => {
     }
 
     if (message.type === 'DETECT_QUAD') {
-      const { quad, detected } = detectQuad(cvInstance, message.width, message.height, message.pixels);
+      const { quad, detected } = detectQuad(
+        cvInstance,
+        message.width,
+        message.height,
+        message.pixels,
+        Boolean(message.fastMode),
+      );
+      const response: OpenCvWorkerResponse = {
+        id: message.id,
+        type: 'DETECT_QUAD_OK',
+        quad,
+        detected,
+      };
+      self.postMessage(response);
+      return;
+    }
+
+    if (message.type === 'DETECT_QUAD_BLOB') {
+      const maxSide = message.fastMode ? 256 : 600;
+      const decoded = await decodeBlobToRgbaInWorker(message.blob, maxSide);
+      const { quad, detected } = detectQuad(
+        cvInstance,
+        decoded.width,
+        decoded.height,
+        decoded.pixels,
+        Boolean(message.fastMode),
+      );
       const response: OpenCvWorkerResponse = {
         id: message.id,
         type: 'DETECT_QUAD_OK',
@@ -480,6 +613,37 @@ self.onmessage = async (event: MessageEvent<OpenCvWorkerRequest>) => {
         pixels: result.pixels,
       };
       self.postMessage(response, [result.pixels]);
+      return;
+    }
+
+    if (message.type === 'WARP_AND_FILTER_BLOB') {
+      const decoded = await decodeBlobToRgbaInWorker(message.blob, message.maxSide);
+      const result = warpAndFilter(
+        cvInstance,
+        decoded.width,
+        decoded.height,
+        decoded.pixels,
+        message.cropQuad,
+        message.rotation,
+        message.filter,
+      );
+      const encoded = await encodeRgbaToBlobsInWorker(
+        result.width,
+        result.height,
+        result.pixels,
+        message.quality,
+        Boolean(message.includeThumbnail),
+        message.thumbnailMaxSide ?? 360,
+      );
+      const response: OpenCvWorkerResponse = {
+        id: message.id,
+        type: 'WARP_AND_FILTER_BLOB_OK',
+        width: result.width,
+        height: result.height,
+        processedBlob: encoded.processedBlob,
+        thumbnailBlob: encoded.thumbnailBlob,
+      };
+      self.postMessage(response);
     }
   } catch (error) {
     const response: OpenCvWorkerResponse = {

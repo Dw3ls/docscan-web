@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import {
   detectQuadFromRgba,
+  ensureOpenCvReady,
   getOpenCvStatus,
   subscribeOpenCvStatus,
   type OpenCvStatus,
@@ -32,7 +33,7 @@ interface LiveCameraModalProps {
 }
 
 const MAX_CAPTURE_SIDE = 2000;
-const DETECT_MAX_SIDE = 320;
+const DETECT_MAX_SIDE = 256;
 const DETECT_INTERVAL_MS = 240;
 const STEADY_THRESHOLD = 0.025;
 const STEADY_TICKS_REQUIRED = 5;
@@ -123,6 +124,7 @@ export function LiveCameraModal({
       dialog.showModal();
     }
     const unsub = subscribeOpenCvStatus(setOpenCvStatus);
+    void ensureOpenCvReady().catch(() => undefined);
 
     return () => {
       mountedRef.current = false;
@@ -292,7 +294,13 @@ export function LiveCameraModal({
 
     const timer = window.setInterval(() => {
       const video = videoRef.current;
-      if (!video || !video.videoWidth || !video.videoHeight || isDetectingRef.current) {
+      if (
+        !video ||
+        !video.videoWidth ||
+        !video.videoHeight ||
+        isDetectingRef.current ||
+        getOpenCvStatus() !== 'ready'
+      ) {
         return;
       }
 
@@ -314,7 +322,7 @@ export function LiveCameraModal({
       const buffer = imageData.data.buffer;
 
       isDetectingRef.current = true;
-      detectQuadFromRgba(workW, workH, buffer)
+      detectQuadFromRgba(workW, workH, buffer, true)
         .then((result) => {
           if (!mountedRef.current) return;
           if (!result.detected) {
