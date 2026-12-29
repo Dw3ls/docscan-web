@@ -17,9 +17,9 @@ export function OfflineBanner({ isOffline, canInstall, onInstall }: OfflineBanne
         <div
           role="status"
           aria-live="polite"
-          className="mx-auto flex max-w-6xl items-center gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-950"
+          className="mx-auto flex max-w-6xl items-center gap-2.5 rounded-lg border border-warn-line bg-warn-soft px-3.5 py-2.5 text-sm font-medium text-warn-ink"
         >
-          <WifiOff className="h-4 w-4 shrink-0 text-amber-800" aria-hidden="true" />
+          <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Mode Offline Aktif: Seluruh pemindaian, penyimpanan lokal, dan ekspor PDF tetap berjalan
             di perangkat Anda.
@@ -28,12 +28,12 @@ export function OfflineBanner({ isOffline, canInstall, onInstall }: OfflineBanne
       )}
 
       {canInstall && (
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-sm text-teal-950">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-accent-soft px-3.5 py-2 text-sm text-accent-ink">
           <span>Pasang DocScan Web ke layar utama agar lebih cepat diakses kapan saja.</span>
           <button
             type="button"
             onClick={onInstall}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition hover:bg-accent-hover"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             Pasang Aplikasi

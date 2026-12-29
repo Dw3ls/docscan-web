@@ -67,14 +67,14 @@ export function PageCard({
       onDrop={() => onDrop?.(index)}
       onDragEnd={() => onDragEnd?.()}
       className={[
-        'flex flex-col overflow-hidden rounded-xl border bg-white transition',
+        'flex flex-col overflow-hidden rounded-xl border bg-surface transition-colors',
         isDragging ? 'opacity-50' : 'opacity-100',
         isSelected || isDragOver
-          ? 'border-teal-600 ring-2 ring-teal-600/35'
-          : 'border-slate-200',
+          ? 'border-accent ring-2 ring-accent/35'
+          : 'border-line',
       ].join(' ')}
     >
-      <div className="relative bg-slate-100">
+      <div className="relative bg-mat p-2.5 sm:p-3">
         <button
           type="button"
           onClick={() => (selectionMode ? onToggleSelect?.(page.id) : onEdit(page.id))}
@@ -85,7 +85,7 @@ export function PageCard({
               ? `${isSelected ? 'Batalkan pilihan' : 'Pilih'} halaman ${index + 1}`
               : `Edit halaman ${index + 1} (crop, rotasi, filter, tanda tangan)`
           }
-          className="block aspect-[3/4] w-full overflow-hidden bg-slate-200/70 focus-visible:outline-offset-[-2px] disabled:opacity-60"
+          className="flex aspect-[3/4] w-full items-center justify-center overflow-hidden focus-visible:outline-offset-[-2px] disabled:opacity-60"
         >
           {previewUrl ? (
             <img
@@ -93,17 +93,17 @@ export function PageCard({
               alt={`Pratinjau halaman ${index + 1}`}
               width={360}
               height={480}
-              className="h-full w-full object-contain p-1.5"
+              className="paper-sheet h-full w-auto max-w-full object-contain p-0.5"
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-xs text-slate-500">
+            <div className="paper-sheet flex h-full w-full items-center justify-center text-xs text-slate-500">
               Memuat...
             </div>
           )}
         </button>
 
-        <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-slate-900/85 px-2 py-0.5 text-xs font-bold text-white">
-          Hal. {index + 1}
+        <span className="pointer-events-none absolute top-2 left-2 rounded bg-ink/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-surface">
+          {String(index + 1).padStart(2, '0')}
         </span>
 
         {selectionMode && (
@@ -112,8 +112,8 @@ export function PageCard({
             className={[
               'pointer-events-none absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full border-2 transition',
               isSelected
-                ? 'border-teal-700 bg-teal-700 text-white'
-                : 'border-slate-400 bg-white/90 text-transparent',
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-line-strong bg-surface/95 text-transparent',
             ].join(' ')}
           >
             <Check className="h-4 w-4" />
@@ -124,7 +124,7 @@ export function PageCard({
           {hasSignatures && (
             <span
               title="Ada tanda tangan"
-              className="inline-flex items-center rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[11px] font-semibold text-white"
+              className="inline-flex items-center rounded bg-ink/90 px-1.5 py-0.5 text-[11px] font-semibold text-surface"
             >
               <PenTool className="h-3 w-3" aria-hidden="true" />
             </span>
@@ -132,33 +132,33 @@ export function PageCard({
           {page.cropQuad && (
             <span
               title="Sudah di-crop perspektif"
-              className="inline-flex items-center gap-1 rounded-md bg-teal-700/90 px-1.5 py-0.5 text-[11px] font-semibold text-white"
+              className="inline-flex items-center rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-on-accent"
             >
               <Crop className="h-3 w-3" aria-hidden="true" />
             </span>
           )}
           {page.filter !== 'original' && filterMeta && (
-            <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+            <span className="rounded bg-ink/85 px-1.5 py-0.5 text-[11px] font-semibold text-surface">
               {filterMeta.shortLabel}
             </span>
           )}
         </div>
 
         {isBusy && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white/75">
-            <Loader2 className="h-7 w-7 animate-spin text-teal-700" aria-label="Memproses halaman" />
+          <div className="absolute inset-0 flex items-center justify-center bg-surface/75">
+            <Loader2 className="h-7 w-7 animate-spin text-accent" aria-label="Memproses halaman" />
           </div>
         )}
       </div>
 
       {!selectionMode && (
-        <div className="grid grid-cols-4 border-t border-slate-200 bg-white">
+        <div className="grid grid-cols-4 border-t border-line bg-surface">
           <button
             type="button"
             onClick={() => onMovePrev(page.id)}
             disabled={isBusy || index === 0}
             aria-label={`Geser halaman ${index + 1} ke kiri`}
-            className="flex min-h-11 min-w-11 items-center justify-center border-r border-slate-100 text-slate-700 transition hover:bg-slate-100 active:bg-slate-200 disabled:text-slate-300"
+            className="flex min-h-11 min-w-11 items-center justify-center border-r border-line text-ink-muted transition hover:bg-mat hover:text-ink disabled:opacity-35"
           >
             <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -168,7 +168,7 @@ export function PageCard({
             onClick={() => onMoveNext(page.id)}
             disabled={isBusy || index === totalPages - 1}
             aria-label={`Geser halaman ${index + 1} ke kanan`}
-            className="flex min-h-11 min-w-11 items-center justify-center border-r border-slate-100 text-slate-700 transition hover:bg-slate-100 active:bg-slate-200 disabled:text-slate-300"
+            className="flex min-h-11 min-w-11 items-center justify-center border-r border-line text-ink-muted transition hover:bg-mat hover:text-ink disabled:opacity-35"
           >
             <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -178,7 +178,7 @@ export function PageCard({
             onClick={() => onRotate(page.id)}
             disabled={isBusy}
             aria-label={`Putar halaman ${index + 1} 90 derajat`}
-            className="flex min-h-11 min-w-11 items-center justify-center border-r border-slate-100 text-slate-700 transition hover:bg-slate-100 active:bg-slate-200 disabled:text-slate-300"
+            className="flex min-h-11 min-w-11 items-center justify-center border-r border-line text-ink-muted transition hover:bg-mat hover:text-ink disabled:opacity-35"
           >
             <RotateCw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -188,7 +188,7 @@ export function PageCard({
             onClick={() => onDelete(page.id)}
             disabled={isBusy}
             aria-label={`Hapus halaman ${index + 1}`}
-            className="flex min-h-11 min-w-11 items-center justify-center text-red-700 transition hover:bg-red-50 active:bg-red-100 disabled:text-slate-300"
+            className="flex min-h-11 min-w-11 items-center justify-center text-danger-ink transition hover:bg-danger-soft disabled:opacity-35"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>

@@ -178,12 +178,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
       ref={dialogRef}
       aria-labelledby="export-pdf-title"
       onClose={onClose}
-      className="m-auto max-h-[92dvh] w-[min(95vw,40rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
+      className="m-auto max-h-[92dvh] w-[min(95vw,40rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <FileDown className="h-5 w-5 text-teal-700" aria-hidden="true" />
-          <h1 id="export-pdf-title" className="text-lg font-bold text-slate-900">
+          <FileDown className="h-5 w-5 text-ink-muted" aria-hidden="true" />
+          <h1 id="export-pdf-title" className="text-lg font-bold text-ink">
             Ekspor Dokumen
           </h1>
         </div>
@@ -192,14 +192,14 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
           onClick={() => dialogRef.current?.close()}
           disabled={isGenerating}
           aria-label="Tutup dialog ekspor"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-mat hover:text-ink disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
       {/* Mode tab PDF vs Gambar JPG/ZIP */}
-      <div className="border-b border-slate-200 px-5 pt-3">
+      <div className="border-b border-line px-5 pt-3">
         <div role="tablist" aria-label="Format ekspor" className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -212,8 +212,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             className={[
               'inline-flex min-h-11 items-center justify-center gap-2 border-b-2 text-sm font-semibold transition',
               exportTab === 'pdf'
-                ? 'border-teal-700 text-teal-800'
-                : 'border-transparent text-slate-600 hover:text-slate-900',
+                ? 'border-accent text-accent-ink'
+                : 'border-transparent text-ink-muted hover:text-ink',
             ].join(' ')}
           >
             <FileDown className="h-4 w-4" aria-hidden="true" />
@@ -230,8 +230,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             className={[
               'inline-flex min-h-11 items-center justify-center gap-2 border-b-2 text-sm font-semibold transition',
               exportTab === 'images'
-                ? 'border-teal-700 text-teal-800'
-                : 'border-transparent text-slate-600 hover:text-slate-900',
+                ? 'border-accent text-accent-ink'
+                : 'border-transparent text-ink-muted hover:text-ink',
             ].join(' ')}
           >
             <ImageIcon className="h-4 w-4" aria-hidden="true" />
@@ -244,7 +244,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         {errorMessage && (
           <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-900"
+            className="rounded-lg border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm font-medium text-danger-ink"
           >
             {errorMessage}
           </div>
@@ -253,7 +253,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         <div>
           <label
             htmlFor="pdf-filename-input"
-            className="mb-1.5 block text-sm font-semibold text-slate-900"
+            className="mb-1.5 block text-sm font-semibold text-ink"
           >
             Nama File
           </label>
@@ -268,17 +268,17 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             }}
             disabled={isGenerating}
             placeholder={generateDefaultPdfFileName()}
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
+            className="min-h-11 w-full rounded-xl border border-line-strong bg-surface px-3.5 text-sm text-ink placeholder:text-ink-muted"
           />
-          <p className="mt-1 text-xs text-slate-600">
-            Total {pages.length} halaman tanpa watermark.
+          <p className="mt-1 text-xs text-ink-muted">
+            <span className="font-mono tabular-nums">{pages.length}</span> halaman tanpa watermark.
           </p>
         </div>
 
         {exportTab === 'pdf' && (
           <>
             <fieldset disabled={isGenerating} className="space-y-2">
-              <legend className="text-sm font-semibold text-slate-900">Tata Letak Kertas</legend>
+              <legend className="text-sm font-semibold text-ink">Tata Letak Kertas</legend>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {(
                   [
@@ -304,12 +304,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                       className={[
                         'flex min-h-12 flex-col items-start rounded-xl border p-3 text-left transition',
                         selected
-                          ? 'border-teal-700 bg-teal-50 text-teal-950'
-                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                          ? 'border-accent bg-accent-soft text-accent-ink'
+                          : 'border-line-strong bg-surface text-ink hover:bg-mat',
                       ].join(' ')}
                     >
                       <span className="text-sm font-bold">{opt.label}</span>
-                      <span className="text-xs text-slate-600">{opt.desc}</span>
+                      <span className="text-xs opacity-80">{opt.desc}</span>
                     </button>
                   );
                 })}
@@ -318,7 +318,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
 
             {paperSize === 'a4' && (
               <fieldset disabled={isGenerating} className="space-y-2">
-                <legend className="text-sm font-semibold text-slate-900">Margin Kertas A4</legend>
+                <legend className="text-sm font-semibold text-ink">Margin Kertas A4</legend>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
@@ -339,8 +339,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                         className={[
                           'inline-flex min-h-11 items-center justify-center rounded-lg border px-3 text-xs font-semibold transition',
                           selected
-                            ? 'border-teal-700 bg-teal-50 text-teal-950'
-                            : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                            ? 'border-accent bg-accent-soft text-accent-ink'
+                            : 'border-line-strong bg-surface text-ink hover:bg-mat',
                         ].join(' ')}
                       >
                         {opt.label}
@@ -351,7 +351,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               </fieldset>
             )}
 
-            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-slate-900">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border border-line bg-mat px-3.5 text-sm font-medium text-ink">
               <input
                 type="checkbox"
                 checked={showPageNumbers}
@@ -360,13 +360,13 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                   setShowPageNumbers(e.target.checked);
                   if (generatedPdf) invalidateGenerated();
                 }}
-                className="h-4 w-4 rounded border-slate-300 accent-teal-700"
+                className="h-4 w-4 rounded border-line-strong accent-accent"
               />
               <span>Tampilkan nomor halaman (1 / {pages.length})</span>
             </label>
 
             <fieldset disabled={isGenerating} className="space-y-2">
-              <legend className="text-sm font-semibold text-slate-900">
+              <legend className="text-sm font-semibold text-ink">
                 Target Ukuran Maksimal PDF
               </legend>
               <div className="flex flex-wrap gap-2">
@@ -384,8 +384,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                       className={[
                         'inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold transition',
                         selected
-                          ? 'border-teal-700 bg-teal-700 text-white'
-                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                          ? 'border-accent bg-accent text-on-accent'
+                          : 'border-line-strong bg-surface text-ink hover:bg-mat',
                       ].join(' ')}
                     >
                       {opt.label}
@@ -394,7 +394,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                 })}
               </div>
               {maxFileSizeBytes !== null && (
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-ink-muted">
                   Kualitas dan resolusi disesuaikan otomatis agar hasil akhir tidak melebihi batas
                   yang dipilih.
                 </p>
@@ -404,7 +404,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         )}
 
         <fieldset disabled={isGenerating} className="space-y-2">
-          <legend className="text-sm font-semibold text-slate-900">
+          <legend className="text-sm font-semibold text-ink">
             {exportTab === 'pdf' && maxFileSizeBytes !== null
               ? 'Kualitas Awal JPEG'
               : 'Kualitas Kompresi JPEG'}
@@ -424,12 +424,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                   className={[
                     'flex min-h-12 flex-col items-start rounded-xl border px-3 py-2 text-left transition',
                     selected
-                      ? 'border-teal-700 bg-teal-50 text-teal-950'
-                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                      ? 'border-accent bg-accent-soft text-accent-ink'
+                      : 'border-line-strong bg-surface text-ink hover:bg-mat',
                   ].join(' ')}
                 >
                   <span className="text-xs font-bold sm:text-sm">{opt.label}</span>
-                  <span className="text-[11px] text-slate-600">{opt.hint}</span>
+                  <span className="text-[11px] opacity-80">{opt.hint}</span>
                 </button>
               );
             })}
@@ -440,12 +440,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
           <div
             role="status"
             aria-live="polite"
-            className="rounded-xl border border-teal-200 bg-teal-50 p-3.5"
+            className="rounded-xl border border-line bg-accent-soft p-3.5"
           >
-            <div className="mb-2 flex items-center justify-between text-sm font-semibold text-teal-950">
+            <div className="mb-2 flex items-center justify-between text-sm font-semibold text-accent-ink">
               <span>{exportTab === 'pdf' ? 'Menyusun & mengoptimasi PDF...' : 'Mengemas gambar...'}</span>
-              <span>
-                Halaman {progress.completed} / {progress.total}
+              <span className="font-mono tabular-nums">
+                {progress.completed} / {progress.total}
               </span>
             </div>
             <progress
@@ -458,16 +458,18 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         )}
 
         {exportTab === 'pdf' && generatedPdf && (
-          <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+          <div className="space-y-3 rounded-xl border border-line bg-accent-soft p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-bold text-slate-900">PDF Siap Digunakan</p>
-                <p className="text-xs text-slate-700">
+                <p className="text-sm font-bold text-ink">PDF Siap Digunakan</p>
+                <p className="text-xs text-ink-muted">
                   {generatedPdf.fileName} &bull; Ukuran:{' '}
-                  <strong>{formatBytes(generatedPdf.blob.size)}</strong>
+                  <strong className="font-mono tabular-nums text-ink">
+                    {formatBytes(generatedPdf.blob.size)}
+                  </strong>
                 </p>
                 {exceedsTarget && (
-                  <p className="mt-1 text-xs font-medium text-amber-800">
+                  <p className="mt-1 text-xs font-medium text-warn-ink">
                     Batas kompresi maksimal telah tercapai untuk jumlah halaman ini.
                   </p>
                 )}
@@ -476,16 +478,16 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               <button
                 type="button"
                 onClick={() => setShowPreview((prev) => !prev)}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-xs font-semibold text-ink hover:bg-mat"
               >
                 {showPreview ? (
                   <>
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    <EyeOff className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                     Tutup Pratinjau
                   </>
                 ) : (
                   <>
-                    <Eye className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                    <Eye className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                     Pratinjau PDF
                   </>
                 )}
@@ -493,19 +495,19 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             </div>
 
             {showPreview && pdfUrl && (
-              <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2">
+              <div className="space-y-2 rounded-lg border border-line bg-surface p-2">
                 <iframe
                   src={pdfUrl}
                   title={`Pratinjau ${generatedPdf.fileName}`}
-                  className="hidden h-80 w-full rounded border border-slate-200 sm:block"
+                  className="hidden h-80 w-full rounded border border-line sm:block"
                 />
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-mat px-3 py-2 text-xs text-ink-muted">
                   <span>Pratinjau tersemat tersedia di desktop. Di HP, buka di tab baru.</span>
                   <a
                     href={pdfUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3 font-semibold text-teal-800 hover:bg-teal-50"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 font-semibold text-ink hover:bg-desk"
                   >
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     Buka PDF di Tab Baru
@@ -515,7 +517,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
             )}
 
             {shareFeedback && (
-              <p role="status" className="text-xs font-semibold text-teal-800">
+              <p role="status" className="text-xs font-semibold text-accent-ink">
                 {shareFeedback}
               </p>
             )}
@@ -524,7 +526,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900"
+                className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-on-accent transition hover:bg-accent-hover"
               >
                 <Download className="h-5 w-5" aria-hidden="true" />
                 Unduh PDF
@@ -534,9 +536,9 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                 <button
                   type="button"
                   onClick={handleShare}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-teal-700 bg-white px-4 text-sm font-semibold text-teal-900 transition hover:bg-teal-50"
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line-strong bg-surface px-4 text-sm font-semibold text-ink transition hover:bg-mat"
                 >
-                  <Share2 className="h-5 w-5" aria-hidden="true" />
+                  <Share2 className="h-5 w-5 text-ink-muted" aria-hidden="true" />
                   Bagikan
                 </button>
               )}
@@ -546,12 +548,12 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
       </div>
 
       {(exportTab === 'images' || !generatedPdf) && (
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5">
+        <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
             disabled={isGenerating}
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-mat disabled:opacity-50"
           >
             Batal
           </button>
@@ -561,7 +563,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               type="button"
               onClick={() => void handleGeneratePdf()}
               disabled={isGenerating || pages.length === 0}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-60"
             >
               {isGenerating ? (
                 <>
@@ -580,7 +582,7 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
               type="button"
               onClick={() => void handleExportImages()}
               disabled={isGenerating || pages.length === 0}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-60"
             >
               {isGenerating ? (
                 <>

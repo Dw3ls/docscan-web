@@ -131,10 +131,10 @@ export function useSignatureTabPanel({
     controls: (
       <div className="space-y-2.5">
         {selectedPlacement && (
-          <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-100 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-mat px-3 py-2">
             <label
               htmlFor="sig-size-slider"
-              className="text-xs font-semibold text-slate-700"
+              className="text-xs font-semibold text-ink"
             >
               Ukuran
             </label>
@@ -153,7 +153,7 @@ export function useSignatureTabPanel({
                   ),
                 );
               }}
-              className="min-w-28 flex-1 accent-teal-700"
+              className="min-w-28 flex-1 accent-accent"
             />
             <button
               type="button"
@@ -161,7 +161,7 @@ export function useSignatureTabPanel({
                 onChange(placements.filter((p) => p.id !== selectedPlacement.id));
                 setSelectedId(null);
               }}
-              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-danger-soft px-3 text-xs font-semibold text-danger-ink hover:opacity-90"
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
               Hapus
@@ -173,7 +173,7 @@ export function useSignatureTabPanel({
           <button
             type="button"
             onClick={() => setIsPadOpen(true)}
-            className="inline-flex min-h-12 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-teal-700 bg-teal-50 px-3.5 text-xs font-semibold text-teal-900 hover:bg-teal-100"
+            className="inline-flex min-h-12 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-accent bg-accent-soft px-3.5 text-xs font-semibold text-accent-ink hover:opacity-90"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Tanda Tangan Baru
@@ -182,7 +182,7 @@ export function useSignatureTabPanel({
           {savedSignatures.map((sig) => (
             <div
               key={sig.id}
-              className="flex shrink-0 items-center overflow-hidden rounded-lg border border-slate-300 bg-white"
+              className="flex shrink-0 items-center overflow-hidden rounded-lg border border-line-strong bg-white"
             >
               <button
                 type="button"

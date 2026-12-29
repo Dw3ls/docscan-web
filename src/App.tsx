@@ -10,6 +10,7 @@ import { PageGrid } from './components/PageGrid';
 import { useDocumentLibrary } from './hooks/useDocumentLibrary';
 import { useDocumentStore } from './hooks/useDocumentStore';
 import { usePwaStatus } from './hooks/usePwaStatus';
+import { useTheme } from './hooks/useTheme';
 import { prewarmOpenCvInBackground } from './services/opencvClient';
 import { consumeSharedInboxFiles } from './services/shareTargetService';
 import type { CropQuad } from './types/scanner';
@@ -35,8 +36,8 @@ function ModalLoadingFallback() {
       aria-live="polite"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60"
     >
-      <div className="flex items-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-slate-900 shadow-lg">
-        <Loader2 className="h-5 w-5 animate-spin text-teal-700" aria-hidden="true" />
+      <div className="flex items-center gap-2.5 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink shadow-lg">
+        <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden="true" />
         <span>Memuat...</span>
       </div>
     </div>
@@ -44,6 +45,7 @@ function ModalLoadingFallback() {
 }
 
 export function App() {
+  const { theme, toggleTheme } = useTheme();
   const library = useDocumentLibrary();
   const store = useDocumentStore({
     onSummaryUpdated: library.syncSummary,
@@ -250,7 +252,7 @@ export function App() {
 
   if (!store.activeDocument) {
     return (
-      <div className="min-h-dvh bg-slate-100 text-slate-900">
+      <div className="min-h-dvh bg-desk text-ink">
         <OfflineBanner
           isOffline={pwa.isOffline}
           canInstall={pwa.canInstall}
@@ -261,17 +263,17 @@ export function App() {
           <div className="mx-auto max-w-6xl px-4 pt-3 sm:px-6">
             <div
               role="alert"
-              className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+              className="flex items-start justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink"
             >
               <div className="flex items-start gap-2.5">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{activeError}</span>
               </div>
               <button
                 type="button"
                 onClick={dismissActiveError}
                 aria-label="Tutup pesan kesalahan"
-                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-red-700 hover:bg-red-100"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg hover:bg-danger/15"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -287,6 +289,8 @@ export function App() {
           sortBy={library.sortBy}
           onSortChange={library.setSortBy}
           isLoading={library.isLoading}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onOpenLiveCamera={() => setIsLiveCameraOpen(true)}
           onQuickScanFiles={(files, source) => void handleFilesAdded(files, source)}
           onOpenDocument={(id) => void store.openDocument(id)}
@@ -299,14 +303,14 @@ export function App() {
         {isDraggingFiles && (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-6"
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6"
           >
-            <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-teal-400 bg-white px-8 py-10 text-center shadow-2xl">
-              <Upload className="h-10 w-10 text-teal-700" />
-              <p className="text-base font-bold text-slate-900">
+            <div className="optical-frame flex max-w-sm flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-10 text-center shadow-2xl">
+              <Upload className="h-9 w-9 text-accent" />
+              <p className="text-base font-bold text-ink">
                 Lepaskan gambar atau PDF untuk memindai
               </p>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-ink-muted">
                 Mendukung JPG, PNG, WebP, dan file PDF
               </p>
             </div>
@@ -338,10 +342,12 @@ export function App() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-slate-100 text-slate-900">
+    <div className="flex min-h-dvh flex-col bg-desk text-ink">
       <Header
         title={store.activeDocument.title}
         pageCount={store.pages.length}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onBack={handleBackToLibrary}
         onRename={(nextTitle) => void store.setDocumentTitle(nextTitle)}
         onOpenOcr={() => setOcrConfig({ scope: 'all', singlePageIndex: 0 })}
@@ -357,17 +363,17 @@ export function App() {
         <div className="mx-auto w-full max-w-6xl px-3 pt-3 sm:px-6">
           <div
             role="alert"
-            className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+            className="flex items-start justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink"
           >
             <div className="flex items-start gap-2.5">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{activeError}</span>
             </div>
             <button
               type="button"
               onClick={dismissActiveError}
               aria-label="Tutup pesan kesalahan"
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-red-700 hover:bg-red-100"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg hover:bg-danger/15"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -377,7 +383,7 @@ export function App() {
 
       <main className="flex-1">
         {store.isLoadingDocument ? (
-          <div className="mx-auto max-w-6xl px-4 py-12 text-center text-sm font-medium text-slate-600">
+          <div className="mx-auto max-w-6xl px-4 py-12 text-center text-sm font-medium text-ink-muted">
             Memuat halaman dokumen...
           </div>
         ) : store.pages.length === 0 && !store.isImporting ? (
@@ -525,14 +531,14 @@ export function App() {
       {isDraggingFiles && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-6"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6"
         >
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-teal-400 bg-white px-8 py-10 text-center shadow-2xl">
-            <Upload className="h-10 w-10 text-teal-700" />
-            <p className="text-base font-bold text-slate-900">
+          <div className="optical-frame flex max-w-sm flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-10 text-center shadow-2xl">
+            <Upload className="h-9 w-9 text-accent" />
+            <p className="text-base font-bold text-ink">
               Lepaskan gambar atau PDF untuk menambah halaman
             </p>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-ink-muted">
               Mendukung JPG, PNG, WebP, dan file PDF
             </p>
           </div>

@@ -21,9 +21,9 @@ export function FilterBar({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-950"
+          className="flex items-center justify-center gap-2 rounded-lg border border-line bg-accent-soft px-3 py-2 text-xs font-medium text-accent-ink"
         >
-          <Loader2 className="h-4 w-4 animate-spin text-teal-700" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
           <span>Menyiapkan mesin pemindai...</span>
         </div>
       )}
@@ -46,8 +46,8 @@ export function FilterBar({
               className={[
                 'inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition sm:text-sm',
                 isActive
-                  ? 'border-teal-700 bg-teal-700 text-white'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200',
+                  ? 'border-accent bg-accent text-on-accent'
+                  : 'border-line-strong bg-surface text-ink hover:bg-mat',
                 isProcessing ? 'opacity-60' : '',
               ].join(' ')}
             >

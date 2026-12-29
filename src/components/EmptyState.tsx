@@ -1,4 +1,4 @@
-import { Plus, ShieldCheck } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 interface EmptyStateProps {
   onAddPage: () => void;
@@ -7,26 +7,39 @@ interface EmptyStateProps {
 
 export function EmptyState({ onAddPage, disabled }: EmptyStateProps) {
   return (
-    <section className="mx-auto flex max-w-lg flex-col items-center justify-center px-4 py-12 text-center sm:py-16">
-      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-700">
-        <ShieldCheck className="h-8 w-8" aria-hidden="true" />
-      </div>
+    <section className="mx-auto max-w-2xl px-4 py-10 sm:py-16">
+      <div className="grid items-center gap-6 rounded-2xl border border-line bg-surface p-6 sm:grid-cols-[1fr_auto] sm:p-8">
+        <div className="text-left">
+          <h2 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">
+            Dokumen ini masih kosong
+          </h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-muted">
+            Ambil foto lewat kamera, pilih beberapa gambar dari galeri, atau impor file PDF untuk
+            mulai menyusun halaman.
+          </p>
+          <button
+            type="button"
+            onClick={onAddPage}
+            disabled={disabled}
+            className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-on-accent transition hover:bg-accent-hover disabled:opacity-60 sm:w-auto"
+          >
+            <Plus className="h-5 w-5" aria-hidden="true" />
+            Tambah Halaman
+          </button>
+        </div>
 
-      <h2 className="text-xl font-bold text-slate-900 sm:text-2xl">Belum ada halaman dokumen</h2>
-      <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-600">
-        Ambil foto dari kamera atau pilih beberapa gambar sekaligus dari galeri. Semua proses
-        berjalan 100% lokal di perangkat Anda, tanpa unggah ke server dan tanpa watermark.
-      </p>
-
-      <div className="mt-7 flex w-full justify-center">
         <button
           type="button"
           onClick={onAddPage}
           disabled={disabled}
-          className="inline-flex min-h-12 w-full max-w-xs items-center justify-center gap-2.5 rounded-xl bg-teal-700 px-6 py-3 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900 disabled:opacity-60 sm:w-auto"
+          aria-label="Tambah halaman pertama"
+          className="optical-frame hidden h-40 w-36 items-center justify-center rounded-xl bg-mat p-4 transition hover:bg-line/60 disabled:opacity-60 sm:flex"
         >
-          <Plus className="h-5 w-5" aria-hidden="true" />
-          Tambah Halaman
+          <div className="paper-sheet flex h-full w-full flex-col justify-center gap-2 p-3">
+            <div className="h-2 w-10 rounded-sm bg-slate-800" />
+            <div className="h-1.5 w-full rounded-sm bg-slate-300" />
+            <div className="h-1.5 w-4/5 rounded-sm bg-slate-300" />
+          </div>
         </button>
       </div>
     </section>

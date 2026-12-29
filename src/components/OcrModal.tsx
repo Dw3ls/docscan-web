@@ -99,12 +99,12 @@ export function OcrModal({
       ref={dialogRef}
       aria-labelledby="ocr-modal-title"
       onClose={onClose}
-      className="m-auto max-h-[92dvh] w-[min(95vw,38rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
+      className="m-auto max-h-[92dvh] w-[min(95vw,38rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <FileText className="h-5 w-5 text-teal-700" aria-hidden="true" />
-          <h1 id="ocr-modal-title" className="text-lg font-bold text-slate-900">
+          <FileText className="h-5 w-5 text-ink-muted" aria-hidden="true" />
+          <h1 id="ocr-modal-title" className="text-lg font-bold text-ink">
             Ekstrak Teks (OCR Lokal)
           </h1>
         </div>
@@ -113,14 +113,14 @@ export function OcrModal({
           onClick={() => dialogRef.current?.close()}
           disabled={isRunning}
           aria-label="Tutup dialog OCR"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-mat hover:text-ink disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
       <div className="space-y-4 p-5">
-        <p className="text-xs leading-relaxed text-slate-600">
+        <p className="text-xs leading-relaxed text-ink-muted">
           Pembacaan teks berjalan 100% lokal di perangkat Anda (Tesseract.js Web Worker). Saat
           pertama kali dijalankan, model bahasa diunduh sekali lalu di-cache oleh browser.
         </p>
@@ -128,7 +128,7 @@ export function OcrModal({
         {errorMessage && (
           <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-900"
+            className="rounded-lg border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm font-medium text-danger-ink"
           >
             {errorMessage}
           </div>
@@ -136,7 +136,7 @@ export function OcrModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label htmlFor="ocr-lang" className="mb-1 block text-xs font-semibold text-slate-700">
+            <label htmlFor="ocr-lang" className="mb-1 block text-xs font-semibold text-ink-muted">
               Bahasa Dokumen
             </label>
             <select
@@ -144,7 +144,7 @@ export function OcrModal({
               value={lang}
               disabled={isRunning}
               onChange={(e) => setLang(e.target.value as OcrLanguage)}
-              className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              className="min-h-11 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink"
             >
               <option value="ind+eng">Indonesia + Inggris</option>
               <option value="ind">Indonesia</option>
@@ -154,7 +154,7 @@ export function OcrModal({
 
           {pages.length > 1 && (
             <div>
-              <label htmlFor="ocr-scope" className="mb-1 block text-xs font-semibold text-slate-700">
+              <label htmlFor="ocr-scope" className="mb-1 block text-xs font-semibold text-ink-muted">
                 Cakupan Halaman
               </label>
               <select
@@ -162,7 +162,7 @@ export function OcrModal({
                 value={scope}
                 disabled={isRunning}
                 onChange={(e) => setScope(e.target.value as 'single' | 'all')}
-                className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                className="min-h-11 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink"
               >
                 <option value="all">Semua Halaman ({pages.length})</option>
                 <option value="single">Halaman {singlePageIndex + 1} saja</option>
@@ -175,13 +175,13 @@ export function OcrModal({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-xl border border-teal-200 bg-teal-50 p-3.5"
+            className="rounded-xl border border-line bg-accent-soft p-3.5"
           >
-            <div className="mb-2 flex items-center justify-between text-xs font-semibold text-teal-950 sm:text-sm">
+            <div className="mb-2 flex items-center justify-between text-xs font-semibold text-accent-ink sm:text-sm">
               <span>
                 {progress.status} (Hal. {progress.page}/{progress.totalPages})
               </span>
-              <span>{Math.round(progress.progress * 100)}%</span>
+              <span className="font-mono tabular-nums">{Math.round(progress.progress * 100)}%</span>
             </div>
             <progress
               className="docscan-progress"
@@ -196,7 +196,7 @@ export function OcrModal({
           <div className="space-y-2">
             <label
               htmlFor="ocr-output"
-              className="block text-sm font-semibold text-slate-900"
+              className="block text-sm font-semibold text-ink"
             >
               Hasil Teks (dapat diedit)
             </label>
@@ -206,7 +206,7 @@ export function OcrModal({
               onChange={(e) => setResultText(e.target.value)}
               rows={9}
               placeholder="(Tidak ada teks terdeteksi)"
-              className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm leading-relaxed text-slate-900"
+              className="w-full rounded-xl border border-line-strong bg-surface p-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted"
             />
 
             <div className="flex flex-wrap gap-2">
@@ -214,12 +214,12 @@ export function OcrModal({
                 type="button"
                 onClick={() => void handleCopy()}
                 disabled={!resultText.trim()}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 {copied ? (
                   <>
                     <Check className="h-4 w-4" aria-hidden="true" />
-                    Tersalin!
+                    Tersalin
                   </>
                 ) : (
                   <>
@@ -232,9 +232,9 @@ export function OcrModal({
                 type="button"
                 onClick={handleDownloadTxt}
                 disabled={!resultText.trim()}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-mat disabled:opacity-50"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                 Unduh .txt
               </button>
             </div>
@@ -242,12 +242,12 @@ export function OcrModal({
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5">
+      <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           disabled={isRunning}
-          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-mat disabled:opacity-50"
         >
           Tutup
         </button>
@@ -256,7 +256,7 @@ export function OcrModal({
           type="button"
           onClick={() => void handleRunOcr()}
           disabled={isRunning || targetPages.length === 0}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
         >
           {isRunning ? (
             <>

@@ -82,11 +82,11 @@ export function PageGrid({
         <div
           role="status"
           aria-live="polite"
-          className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-3.5"
+          className="mb-4 rounded-xl border border-line bg-accent-soft p-3.5"
         >
-          <div className="mb-2 flex items-center justify-between text-sm font-semibold text-teal-950">
+          <div className="mb-2 flex items-center justify-between text-sm font-semibold text-accent-ink">
             <span>Memproses gambar / PDF masuk...</span>
-            <span>
+            <span className="font-mono tabular-nums">
               {importProgress.current} / {importProgress.total}
             </span>
           </div>
@@ -100,10 +100,10 @@ export function PageGrid({
       )}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-600 sm:text-sm">
+        <p className="text-xs text-ink-muted sm:text-sm">
           {selectionMode
             ? `Pilih halaman untuk aksi massal (${selectedIds.size} dipilih).`
-            : 'Ketuk gambar untuk membuka Crop, Filter, Tanda Tangan, & OCR.'}
+            : 'Ketuk halaman untuk Crop, Filter, Tanda Tangan, atau OCR.'}
         </p>
 
         {pages.length > 1 && (
@@ -113,8 +113,8 @@ export function PageGrid({
             className={[
               'inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition',
               selectionMode
-                ? 'border-teal-700 bg-teal-700 text-white'
-                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-line-strong bg-surface text-ink hover:bg-mat',
             ].join(' ')}
           >
             <CheckSquare className="h-4 w-4" aria-hidden="true" />
@@ -124,12 +124,12 @@ export function PageGrid({
       </div>
 
       {selectionMode && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 p-3">
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-accent-soft p-3">
           <button
             type="button"
             disabled={isBulkBusy}
             onClick={toggleSelectAll}
-            className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex min-h-11 items-center rounded-lg border border-line-strong bg-surface px-3 text-xs font-semibold text-ink hover:bg-mat"
           >
             {selectedIds.size === pages.length ? 'Batal Semua' : 'Pilih Semua'}
           </button>
@@ -142,9 +142,9 @@ export function PageGrid({
                 await onRotateSelected(selectedArray);
               })
             }
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-xs font-semibold text-ink hover:bg-mat disabled:opacity-50"
           >
-            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            <RotateCw className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Putar ({selectedArray.length})
           </button>
 
@@ -157,7 +157,7 @@ export function PageGrid({
               value={bulkFilter}
               disabled={isBulkBusy}
               onChange={(e) => setBulkFilter(e.target.value as FilterMode)}
-              className="min-h-11 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900"
+              className="min-h-11 rounded-lg border border-line-strong bg-surface px-2.5 text-xs font-semibold text-ink"
             >
               {FILTER_OPTIONS.map((f) => (
                 <option key={f.value} value={f.value}>
@@ -173,7 +173,7 @@ export function PageGrid({
                   await onApplyFilterSelected(selectedArray, bulkFilter);
                 })
               }
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
             >
               Terapkan Filter
             </button>
@@ -188,7 +188,7 @@ export function PageGrid({
                 exitSelection();
               })
             }
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-danger px-3 text-xs font-semibold text-white hover:bg-danger-hover disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             Hapus ({selectedArray.length})
@@ -196,7 +196,7 @@ export function PageGrid({
 
           {isBulkBusy && (
             <Loader2
-              className="h-5 w-5 animate-spin text-teal-700"
+              className="h-5 w-5 animate-spin text-accent"
               aria-label="Memproses aksi massal"
             />
           )}
@@ -246,11 +246,9 @@ export function PageGrid({
             type="button"
             onClick={onAddMore}
             disabled={isImporting}
-            className="flex aspect-[3/4] min-h-44 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white/70 p-4 text-center text-sm font-semibold text-slate-700 transition hover:border-teal-600 hover:bg-teal-50/60 hover:text-teal-800 disabled:opacity-60"
+            className="optical-frame flex aspect-[3/4] min-h-44 flex-col items-center justify-center gap-2 rounded-xl border border-line bg-mat/70 p-4 text-center text-sm font-semibold text-ink transition hover:bg-mat disabled:opacity-60"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-teal-700">
-              <Plus className="h-6 w-6" aria-hidden="true" />
-            </span>
+            <Plus className="h-6 w-6 text-ink-muted" aria-hidden="true" />
             <span>Tambah Halaman</span>
           </button>
         )}

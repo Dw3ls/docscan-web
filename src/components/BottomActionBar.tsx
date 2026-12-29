@@ -34,7 +34,7 @@ export function BottomActionBar({
   };
 
   return (
-    <div className="sticky bottom-0 z-20 border-t border-slate-200 bg-white pb-safe">
+    <div className="sticky bottom-0 z-20 border-t border-line bg-surface pb-safe">
       <input
         ref={cameraInputRef}
         type="file"
@@ -71,9 +71,9 @@ export function BottomActionBar({
           type="button"
           disabled={isBusy}
           onClick={onOpenAddPage}
-          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 sm:px-5"
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-sm font-semibold text-ink transition hover:bg-mat disabled:opacity-50 sm:px-5"
         >
-          <Plus className="h-5 w-5 shrink-0 text-teal-700" aria-hidden="true" />
+          <Plus className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
           <span className="truncate">Tambah Halaman</span>
         </button>
 
@@ -81,7 +81,7 @@ export function BottomActionBar({
           type="button"
           disabled={isBusy || pageCount === 0}
           onClick={onOpenExport}
-          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 active:bg-teal-900 disabled:bg-slate-300 disabled:text-slate-600 sm:px-6"
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-accent px-3 py-2.5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover disabled:bg-mat disabled:text-ink-muted sm:px-6"
         >
           <FileDown className="h-5 w-5 shrink-0" aria-hidden="true" />
           <span className="truncate">Ekspor PDF</span>
