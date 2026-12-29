@@ -65,6 +65,8 @@ export function App() {
     singlePageIndex: number;
   } | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -227,6 +229,39 @@ export function App() {
     [addCapturedCameraItems],
   );
 
+  const handleTrySample = useCallback(async () => {
+    setIsLoadingSample(true);
+    setSampleError(null);
+    try {
+      const response = await fetch('/samples/sample-invoice.png');
+      if (!response.ok) {
+        throw new Error('Gagal memuat dokumen sampel.');
+      }
+      const blob = await response.blob();
+      const sampleFile = new File([blob], 'Contoh_Faktur_Miring.png', {
+        type: blob.type || 'image/png',
+      });
+      const added = await addFilesToStore(
+        [sampleFile],
+        undefined,
+        'Contoh Faktur (Sampel)',
+      );
+      if (added.length > 0) {
+        setEditorLaunch({
+          pageId: added[0].id,
+          initialTab: 'crop',
+          autoDetect: true,
+        });
+      }
+    } catch (error) {
+      setSampleError(
+        error instanceof Error ? error.message : 'Gagal membuka dokumen sampel.',
+      );
+    } finally {
+      setIsLoadingSample(false);
+    }
+  }, [addFilesToStore]);
+
   const handleBackToLibrary = useCallback(() => {
     setEditorLaunch(null);
     setIsAddPagePickerOpen(false);
@@ -244,8 +279,9 @@ export function App() {
     : -1;
   const editingPage = editingIndex >= 0 ? store.pages[editingIndex] : null;
 
-  const activeError = store.errorMessage ?? library.errorMessage;
+  const activeError = sampleError ?? store.errorMessage ?? library.errorMessage;
   const dismissActiveError = () => {
+    setSampleError(null);
     store.clearError();
     library.clearError();
   };
@@ -291,6 +327,8 @@ export function App() {
           isLoading={library.isLoading}
           theme={theme}
           onToggleTheme={toggleTheme}
+          onTrySample={() => void handleTrySample()}
+          isLoadingSample={isLoadingSample}
           onOpenLiveCamera={() => setIsLiveCameraOpen(true)}
           onQuickScanFiles={(files, source) => void handleFilesAdded(files, source)}
           onOpenDocument={(id) => void store.openDocument(id)}

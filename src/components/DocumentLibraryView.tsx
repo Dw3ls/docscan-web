@@ -160,6 +160,8 @@ interface DocumentLibraryViewProps {
   isLoading: boolean;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onTrySample: () => void;
+  isLoadingSample?: boolean;
   onOpenLiveCamera: () => void;
   onQuickScanFiles: (files: FileList, source: 'camera' | 'gallery' | 'pdf') => void;
   onOpenDocument: (documentId: string) => void;
@@ -179,6 +181,8 @@ export function DocumentLibraryView({
   isLoading,
   theme,
   onToggleTheme,
+  onTrySample,
+  isLoadingSample = false,
   onOpenLiveCamera,
   onQuickScanFiles,
   onOpenDocument,
@@ -470,6 +474,22 @@ export function DocumentLibraryView({
                   </button>
                 </div>
               </div>
+
+              <div className="mt-3">
+                <button
+                  type="button"
+                  disabled={isLoadingSample}
+                  onClick={onTrySample}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-ink-muted underline underline-offset-4 transition hover:text-ink disabled:opacity-50"
+                >
+                  {isLoadingSample ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {isLoadingSample ? 'Memuat contoh faktur...' : 'Coba dengan dokumen sampel'}
+                </button>
+              </div>
             </div>
 
             <button
@@ -495,6 +515,20 @@ export function DocumentLibraryView({
           </section>
         )}
       </main>
+
+      <footer className="mt-auto border-t border-line bg-surface/60">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-ink-muted sm:px-6">
+          <span>100% diproses lokal di browser. Tidak ada berkas yang dikirim ke server.</span>
+          <a
+            href="https://github.com/Dw3ls/docscan-web"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 items-center font-semibold text-ink underline-offset-4 hover:underline"
+          >
+            Kode Sumber (GitHub)
+          </a>
+        </div>
+      </footer>
 
       <input
         ref={cameraInputRef}

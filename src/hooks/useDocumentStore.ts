@@ -103,7 +103,11 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
   }, []);
 
   const addFiles = useCallback(
-    async (fileList: FileList | File[], targetDocumentId?: string): Promise<StoredPage[]> => {
+    async (
+      fileList: FileList | File[],
+      targetDocumentId?: string,
+      initialTitle?: string,
+    ): Promise<StoredPage[]> => {
       const files = Array.from(fileList);
       if (files.length === 0) return [];
 
@@ -114,7 +118,7 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
       try {
         let docId = targetDocumentId ?? activeDocument?.id ?? null;
         if (!docId) {
-          const created = await createDocument('Dokumen Baru');
+          const created = await createDocument(initialTitle ?? 'Dokumen Baru');
           docId = created.id;
           setActiveDocument(created);
           setPages([]);

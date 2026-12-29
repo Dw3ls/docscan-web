@@ -71,7 +71,7 @@ export default defineConfig({
       workbox: {
         importScripts: ['/share-target-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['**/opencv/**', '**/pdf.worker*'],
+        globIgnores: ['**/opencv/**', '**/pdf.worker*', '**/og-image.png', '**/samples/**'],
         runtimeCaching: [
           {
             urlPattern: /\/opencv\/.*\.(?:js|wasm)$/i,
