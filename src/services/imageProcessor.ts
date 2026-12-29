@@ -311,6 +311,30 @@ function applyBasicPixelFilterInline(data: Uint8ClampedArray, filter: PixelFilte
   }
 }
 
+function applyBrightnessContrastInline(
+  data: Uint8ClampedArray,
+  brightness: number,
+  contrast: number,
+): void {
+  if (brightness === 0 && contrast === 0) return;
+  const safeContrast = Math.max(-40, Math.min(40, contrast));
+  const safeBrightness = Math.max(-40, Math.min(40, brightness));
+  const alpha = 1 + safeContrast / 100;
+  const beta = safeBrightness * 1.5;
+
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v += 1) {
+    const adjusted = Math.round((v - 128) * alpha + 128 + beta);
+    lut[v] = adjusted < 0 ? 0 : adjusted > 255 ? 255 : adjusted;
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = lut[data[i]];
+    data[i + 1] = lut[data[i + 1]];
+    data[i + 2] = lut[data[i + 2]];
+  }
+}
+
 async function renderPageCanvasFallback(
   originalBlob: Blob,
   rotation: PageRotation,
@@ -318,6 +342,8 @@ async function renderPageCanvasFallback(
   quality: number,
   maxSide: number | undefined,
   includeThumbnail: boolean,
+  brightness: number = 0,
+  contrast: number = 0,
 ): Promise<{ processedBlob: Blob; thumbnailBlob?: Blob }> {
   const source = await decodeImageSource(originalBlob);
   const canvas = document.createElement('canvas');
@@ -330,10 +356,11 @@ async function renderPageCanvasFallback(
     const swap = rotation === 90 || rotation === 270;
     const targetW = swap ? drawH : drawW;
     const targetH = swap ? drawW : drawH;
+    const needsPixelPass = filter !== 'original' || brightness !== 0 || contrast !== 0;
 
     canvas.width = targetW;
     canvas.height = targetH;
-    const ctx = canvas.getContext('2d', { willReadFrequently: filter !== 'original' });
+    const ctx = canvas.getContext('2d', { willReadFrequently: needsPixelPass });
     if (!ctx) {
       throw new Error('Gagal membuat konteks kanvas 2D.');
     }
@@ -351,11 +378,19 @@ async function renderPageCanvasFallback(
       ctx.restore();
     }
 
-    if (filter !== 'original') {
+    if (needsPixelPass) {
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      const filteredBuffer = await runPixelFilterInWorker(imageData.data.buffer, filter);
-      const filteredData = new ImageData(new Uint8ClampedArray(filteredBuffer), targetW, targetH);
-      ctx.putImageData(filteredData, 0, 0);
+      if (filter !== 'original') {
+        const filteredBuffer = await runPixelFilterInWorker(imageData.data.buffer, filter);
+        const filteredBytes = new Uint8ClampedArray(filteredBuffer);
+        if (brightness !== 0 || contrast !== 0) {
+          applyBrightnessContrastInline(filteredBytes, brightness, contrast);
+        }
+        ctx.putImageData(new ImageData(filteredBytes, targetW, targetH), 0, 0);
+      } else {
+        applyBrightnessContrastInline(imageData.data, brightness, contrast);
+        ctx.putImageData(imageData, 0, 0);
+      }
     }
 
     if (!thumbCanvas) {
@@ -401,6 +436,8 @@ export async function renderPageBlob(
   filter: BasicCanvasFilter,
   quality: number = DEFAULT_JPEG_QUALITY,
   maxSide?: number,
+  brightness: number = 0,
+  contrast: number = 0,
 ): Promise<Blob> {
   if (pixelWorkerSupportsOffscreen && typeof Worker !== 'undefined') {
     try {
@@ -413,6 +450,8 @@ export async function renderPageBlob(
         filter,
         quality,
         maxSide,
+        brightness,
+        contrast,
         includeThumbnail: false,
       });
       if (response.type === 'RENDER_PAGE_BLOB_OK') {
@@ -433,6 +472,8 @@ export async function renderPageBlob(
     quality,
     maxSide,
     false,
+    brightness,
+    contrast,
   );
   return fallback.processedBlob;
 }
@@ -443,6 +484,8 @@ export async function renderPageWithThumbnail(
   filter: BasicCanvasFilter,
   quality: number = DEFAULT_JPEG_QUALITY,
   maxSide?: number,
+  brightness: number = 0,
+  contrast: number = 0,
 ): Promise<{ processedBlob: Blob; thumbnailBlob: Blob }> {
   if (pixelWorkerSupportsOffscreen && typeof Worker !== 'undefined') {
     try {
@@ -455,6 +498,8 @@ export async function renderPageWithThumbnail(
         filter,
         quality,
         maxSide,
+        brightness,
+        contrast,
         includeThumbnail: true,
         thumbnailMaxSide: THUMBNAIL_MAX_SIDE,
       });
@@ -479,6 +524,8 @@ export async function renderPageWithThumbnail(
     quality,
     maxSide,
     true,
+    brightness,
+    contrast,
   );
   return {
     processedBlob: fallback.processedBlob,
@@ -604,6 +651,8 @@ export interface ProcessPageOptions {
   cropQuad: CropQuad | null;
   rotation: PageRotation;
   filter: FilterMode;
+  brightness?: number;
+  contrast?: number;
   signatures?: SignaturePlacement[];
   quality?: number;
   maxSide?: number;
@@ -622,6 +671,8 @@ export async function processPageNonDestructive(
     throw new DOMException('Proses dibatalkan.', 'AbortError');
   }
   const quality = options.quality ?? DEFAULT_JPEG_QUALITY;
+  const brightness = options.brightness ?? 0;
+  const contrast = options.contrast ?? 0;
   let resultBlob: Blob;
 
   if (
@@ -636,12 +687,16 @@ export async function processPageNonDestructive(
       options.filter,
       quality,
       options.maxSide,
+      brightness,
+      contrast,
     );
   } else {
     resultBlob = await warpAndFilterImage(originalBlob, {
       cropQuad: options.cropQuad,
       rotation: options.rotation,
       filter: options.filter,
+      brightness,
+      contrast,
       quality,
       maxSide: options.maxSide,
       signal: options.signal,
@@ -665,6 +720,8 @@ export async function processPageWithThumbnail(
     throw new DOMException('Proses dibatalkan.', 'AbortError');
   }
   const quality = options.quality ?? DEFAULT_JPEG_QUALITY;
+  const brightness = options.brightness ?? 0;
+  const contrast = options.contrast ?? 0;
 
   const isBasic =
     !options.cropQuad &&
@@ -679,11 +736,15 @@ export async function processPageWithThumbnail(
         options.filter as BasicCanvasFilter,
         quality,
         options.maxSide,
+        brightness,
+        contrast,
       )
     : await warpAndFilterWithThumbnail(originalBlob, {
         cropQuad: options.cropQuad,
         rotation: options.rotation,
         filter: options.filter,
+        brightness,
+        contrast,
         quality,
         maxSide: options.maxSide,
         signal: options.signal,

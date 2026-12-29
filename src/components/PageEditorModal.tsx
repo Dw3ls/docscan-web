@@ -1,6 +1,8 @@
 import {
   Check,
+  Contrast,
   Crop,
+  Eye,
   FileText,
   Layers,
   Loader2,
@@ -9,7 +11,10 @@ import {
   RotateCw,
   ScanLine,
   SlidersHorizontal,
+  Sun,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useObjectUrl } from '../hooks/useObjectUrl';
@@ -88,6 +93,8 @@ interface PageEditorModalProps {
     cropQuad: CropQuad | null;
     rotation: PageRotation;
     filter: FilterMode;
+    brightness: number;
+    contrast: number;
     signatures: SignaturePlacement[];
     processedBlob: Blob | null;
   }) => Promise<boolean>;
@@ -96,6 +103,8 @@ interface PageEditorModalProps {
     currentEdits: {
       cropQuad: CropQuad | null;
       rotation: PageRotation;
+      brightness: number;
+      contrast: number;
       signatures: SignaturePlacement[];
       processedBlob: Blob | null;
     },
@@ -124,9 +133,13 @@ export function PageEditorModal({
   const [hasCustomCrop, setHasCustomCrop] = useState<boolean>(page.cropQuad !== null);
   const [draftRotation, setDraftRotation] = useState<PageRotation>(page.rotation);
   const [draftFilter, setDraftFilter] = useState<FilterMode>(page.filter);
+  const [draftBrightness, setDraftBrightness] = useState<number>(page.brightness ?? 0);
+  const [draftContrast, setDraftContrast] = useState<number>(page.contrast ?? 0);
   const [draftSignatures, setDraftSignatures] = useState<SignaturePlacement[]>(
     page.signatures ?? [],
   );
+  const [isComparingOriginal, setIsComparingOriginal] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(false);
 
   // Cache sumber pratinjau ukuran layar (maks 960 px) agar ganti filter/rotasi instan.
   const [previewSourceBlob, setPreviewSourceBlob] = useState<Blob | null>(null);
@@ -144,6 +157,7 @@ export function PageEditorModal({
   const [openCvStatus, setOpenCvStatus] = useState<OpenCvStatus>(getOpenCvStatus());
 
   const previewUrl = useObjectUrl(finalPreviewBlob ?? page.originalBlob);
+  const originalUrl = useObjectUrl(page.originalBlob);
 
   const signaturePanel = useSignatureTabPanel({
     basePreviewBlob: baseProcessedBlob ?? page.originalBlob,
@@ -184,6 +198,8 @@ export function PageEditorModal({
       areQuadsEqual(activeQuad, page.cropQuad) &&
       draftRotation === page.rotation &&
       draftFilter === page.filter &&
+      draftBrightness === (page.brightness ?? 0) &&
+      draftContrast === (page.contrast ?? 0) &&
       areSignaturesEqual(draftSignatures, page.signatures ?? []);
 
     if (matchesSavedPage) {
@@ -201,7 +217,13 @@ export function PageEditorModal({
 
     const sourceForPreview = previewSourceBlob ?? page.originalBlob;
 
-    if (!activeQuad && draftRotation === 0 && draftFilter === 'original') {
+    if (
+      !activeQuad &&
+      draftRotation === 0 &&
+      draftFilter === 'original' &&
+      draftBrightness === 0 &&
+      draftContrast === 0
+    ) {
       setBaseProcessedBlob(null);
       if (draftSignatures.length === 0) {
         setFinalPreviewBlob(null);
@@ -242,6 +264,8 @@ export function PageEditorModal({
       cropQuad: activeQuad,
       rotation: draftRotation,
       filter: draftFilter,
+      brightness: draftBrightness,
+      contrast: draftContrast,
       maxSide: EDITOR_PREVIEW_MAX_SIDE,
       quality: EDITOR_PREVIEW_QUALITY,
       signal: controller.signal,
@@ -281,11 +305,15 @@ export function PageEditorModal({
       controller.abort();
     };
   }, [
+    draftBrightness,
+    draftContrast,
     draftFilter,
     draftQuad,
     draftRotation,
     draftSignatures,
     hasCustomCrop,
+    page.brightness,
+    page.contrast,
     page.cropQuad,
     page.filter,
     page.originalBlob,
@@ -337,6 +365,8 @@ export function PageEditorModal({
         {
           cropQuad: activeQuad,
           rotation: draftRotation,
+          brightness: draftBrightness,
+          contrast: draftContrast,
           signatures: draftSignatures,
           processedBlob: null,
         },
@@ -367,7 +397,7 @@ export function PageEditorModal({
     setDraftRotation((prev) => ((prev + delta) % 360) as PageRotation);
   };
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async () => {
     setIsSaving(true);
     setErrorMessage(null);
     try {
@@ -376,6 +406,8 @@ export function PageEditorModal({
         areQuadsEqual(activeQuad, page.cropQuad) &&
         draftRotation === page.rotation &&
         draftFilter === page.filter &&
+        draftBrightness === (page.brightness ?? 0) &&
+        draftContrast === (page.contrast ?? 0) &&
         areSignaturesEqual(draftSignatures, page.signatures ?? []);
 
       if (matchesSavedPage) {
@@ -387,6 +419,8 @@ export function PageEditorModal({
         activeQuad !== null ||
         draftRotation !== 0 ||
         draftFilter !== 'original' ||
+        draftBrightness !== 0 ||
+        draftContrast !== 0 ||
         draftSignatures.length > 0;
 
       // Jika pratinjau masih resolusi layar (960 px), biarkan store merender resolusi penuh 2000 px sekaligus thumbnail.
@@ -397,6 +431,8 @@ export function PageEditorModal({
         cropQuad: activeQuad,
         rotation: draftRotation,
         filter: draftFilter,
+        brightness: draftBrightness,
+        contrast: draftContrast,
         signatures: draftSignatures,
         processedBlob: reusableBlob,
       });
@@ -410,7 +446,53 @@ export function PageEditorModal({
     } finally {
       setIsSaving(false);
     }
-  };
+  }, [
+    draftBrightness,
+    draftContrast,
+    draftFilter,
+    draftQuad,
+    draftRotation,
+    draftSignatures,
+    finalPreviewBlob,
+    hasCustomCrop,
+    isRendering,
+    onSave,
+    page.brightness,
+    page.contrast,
+    page.cropQuad,
+    page.filter,
+    page.rotation,
+    page.signatures,
+  ]);
+
+  // Pintasan keyboard desktop: Ctrl+S untuk simpan, R / Shift+R untuk putar.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isFormField =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (!isSaving && !isDetecting && !isApplyingAll) {
+          void handleSave();
+        }
+        return;
+      }
+
+      if (isFormField || tab !== 'filter' || isSaving || isApplyingAll) return;
+      if (event.key === 'r') {
+        handleRotate(90);
+      } else if (event.key === 'R') {
+        handleRotate(270);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSave, isApplyingAll, isDetecting, isSaving, tab]);
 
   return (
     <dialog
@@ -546,22 +628,62 @@ export function PageEditorModal({
         ) : tab === 'signature' ? (
           signaturePanel.preview
         ) : (
-          <div className="relative flex h-full w-full items-center justify-center overflow-auto p-3 sm:p-6">
-            {previewUrl ? (
-              <img
-                src={previewUrl}
-                alt={`Pratinjau filter halaman ${pageNumber}`}
-                className="max-h-[60vh] max-w-full rounded-sm object-contain shadow-lg sm:max-h-[68vh]"
-              />
-            ) : (
-              <div className="h-64 w-48 animate-pulse rounded bg-slate-800" />
-            )}
+          <div className="relative h-full w-full overflow-auto">
+            <div className="pointer-events-auto sticky top-2 right-2 z-10 flex justify-end gap-1.5 px-3 pt-2">
+              <button
+                type="button"
+                aria-label="Tahan untuk membandingkan dengan foto asli"
+                onPointerDown={() => setIsComparingOriginal(true)}
+                onPointerUp={() => setIsComparingOriginal(false)}
+                onPointerLeave={() => setIsComparingOriginal(false)}
+                onPointerCancel={() => setIsComparingOriginal(false)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-3 text-xs font-semibold text-white shadow hover:bg-slate-800"
+              >
+                <Eye className="h-4 w-4 text-teal-400" aria-hidden="true" />
+                <span>{isComparingOriginal ? 'Foto Asli' : 'Bandingkan'}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isZoomed}
+                aria-label={isZoomed ? 'Perkecil tampilan' : 'Perbesar tampilan 2x'}
+                onClick={() => setIsZoomed((prev) => !prev)}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/90 text-white shadow hover:bg-slate-800"
+              >
+                {isZoomed ? (
+                  <ZoomOut className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ZoomIn className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            <div
+              className={
+                isZoomed
+                  ? 'flex min-h-full min-w-full items-start justify-center p-3'
+                  : 'flex min-h-[calc(100%-3.5rem)] w-full items-center justify-center p-3 sm:p-5'
+              }
+            >
+              {(isComparingOriginal ? originalUrl : previewUrl) ? (
+                <img
+                  src={(isComparingOriginal ? originalUrl : previewUrl) ?? ''}
+                  alt={`Pratinjau filter halaman ${pageNumber}`}
+                  className={
+                    isZoomed
+                      ? 'w-[180%] max-w-none rounded-sm object-contain shadow-lg sm:w-[150%]'
+                      : 'max-h-[52vh] max-w-full rounded-sm object-contain shadow-lg sm:max-h-[60vh]'
+                  }
+                />
+              ) : (
+                <div className="h-64 w-48 animate-pulse rounded bg-slate-800" />
+              )}
+            </div>
 
             {isRendering && (
               <div
                 role="status"
                 aria-live="polite"
-                className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/60"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/60"
               >
                 <Loader2 className="h-8 w-8 animate-spin text-teal-400" aria-hidden="true" />
                 <span className="text-sm font-medium text-white">
@@ -665,6 +787,67 @@ export function PageEditorModal({
                     <RotateCw className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="grid min-w-[14rem] flex-1 grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                    <span className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1">
+                        <Sun className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                        Kecerahan
+                      </span>
+                      <span className="tabular-nums text-slate-600">
+                        {draftBrightness > 0 ? `+${draftBrightness}` : draftBrightness}
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={-40}
+                      max={40}
+                      step={2}
+                      value={draftBrightness}
+                      disabled={isSaving || isApplyingAll}
+                      onChange={(e) => setDraftBrightness(Number(e.target.value))}
+                      className="accent-teal-700"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
+                    <span className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1">
+                        <Contrast className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                        Kontras
+                      </span>
+                      <span className="tabular-nums text-slate-600">
+                        {draftContrast > 0 ? `+${draftContrast}` : draftContrast}
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={-40}
+                      max={40}
+                      step={2}
+                      value={draftContrast}
+                      disabled={isSaving || isApplyingAll}
+                      onChange={(e) => setDraftContrast(Number(e.target.value))}
+                      className="accent-teal-700"
+                    />
+                  </label>
+                </div>
+
+                {(draftBrightness !== 0 || draftContrast !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftBrightness(0);
+                      setDraftContrast(0);
+                    }}
+                    className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
 
               <FilterBar

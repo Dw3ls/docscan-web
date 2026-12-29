@@ -18,6 +18,8 @@ interface BackupPageMeta {
   filter: FilterMode;
   cropQuad: CropQuad | null;
   signatures?: SignaturePlacement[];
+  brightness?: number;
+  contrast?: number;
   createdAt: number;
   originalPath: string;
   processedPath: string | null;
@@ -103,6 +105,8 @@ export async function createBackupArchive(): Promise<BackupResult> {
         filter: page.filter,
         cropQuad: page.cropQuad,
         signatures: page.signatures,
+        brightness: page.brightness,
+        contrast: page.contrast,
         createdAt: page.createdAt,
         originalPath,
         processedPath,
@@ -202,6 +206,8 @@ export async function restoreBackupArchive(file: File | Blob): Promise<RestoreRe
       filter: pageMeta.filter,
       cropQuad: pageMeta.cropQuad,
       signatures: pageMeta.signatures,
+      brightness: pageMeta.brightness,
+      contrast: pageMeta.contrast,
       createdAt: pageMeta.createdAt,
     });
   }

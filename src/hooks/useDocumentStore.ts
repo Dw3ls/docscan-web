@@ -339,6 +339,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             cropQuad: target.cropQuad,
             rotation: nextRotation,
             filter: target.filter,
+            brightness: target.brightness ?? 0,
+            contrast: target.contrast ?? 0,
             signatures: target.signatures,
           },
         );
@@ -350,6 +352,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           filter: target.filter,
           cropQuad: target.cropQuad,
           signatures: target.signatures,
+          brightness: target.brightness ?? 0,
+          contrast: target.contrast ?? 0,
         });
 
         setPages((prev) => prev.map((p) => (p.id === pageId ? result.page : p)));
@@ -371,6 +375,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         cropQuad: CropQuad | null;
         rotation: PageRotation;
         filter: FilterMode;
+        brightness?: number;
+        contrast?: number;
         signatures?: SignaturePlacement[];
         processedBlob: Blob | null;
       },
@@ -380,6 +386,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
       if (!target) return false;
 
       const finalSignatures = edits.signatures ?? target.signatures ?? [];
+      const finalBrightness = edits.brightness ?? target.brightness ?? 0;
+      const finalContrast = edits.contrast ?? target.contrast ?? 0;
 
       setBusyPageId(pageId);
       setErrorMessage(null);
@@ -388,6 +396,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           edits.cropQuad !== null ||
           edits.rotation !== 0 ||
           edits.filter !== 'original' ||
+          finalBrightness !== 0 ||
+          finalContrast !== 0 ||
           finalSignatures.length > 0;
 
         let finalProcessedBlob: Blob | null = edits.processedBlob;
@@ -397,6 +407,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             cropQuad: edits.cropQuad,
             rotation: edits.rotation,
             filter: edits.filter,
+            brightness: finalBrightness,
+            contrast: finalContrast,
             signatures: finalSignatures,
           });
           finalProcessedBlob = rendered.processedBlob;
@@ -413,6 +425,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           filter: edits.filter,
           cropQuad: edits.cropQuad,
           signatures: finalSignatures,
+          brightness: finalBrightness,
+          contrast: finalContrast,
         });
 
         setPages((prev) => prev.map((p) => (p.id === pageId ? result.page : p)));
@@ -511,6 +525,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         pageId: string;
         cropQuad: CropQuad | null;
         rotation: PageRotation;
+        brightness?: number;
+        contrast?: number;
         signatures?: SignaturePlacement[];
         processedBlob: Blob | null;
       },
@@ -526,6 +542,12 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
           const isOverride = currentPageOverride?.pageId === page.id;
           const cropQuad = isOverride ? currentPageOverride.cropQuad : page.cropQuad;
           const rotation = isOverride ? currentPageOverride.rotation : page.rotation;
+          const brightness = isOverride
+            ? (currentPageOverride.brightness ?? page.brightness ?? 0)
+            : (page.brightness ?? 0);
+          const contrast = isOverride
+            ? (currentPageOverride.contrast ?? page.contrast ?? 0)
+            : (page.contrast ?? 0);
           const signatures = isOverride
             ? (currentPageOverride.signatures ?? page.signatures ?? [])
             : (page.signatures ?? []);
@@ -533,6 +555,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             cropQuad !== null ||
             rotation !== 0 ||
             filter !== 'original' ||
+            brightness !== 0 ||
+            contrast !== 0 ||
             signatures.length > 0;
 
           let processedBlob: Blob | null = null;
@@ -546,6 +570,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
                 cropQuad,
                 rotation,
                 filter,
+                brightness,
+                contrast,
                 signatures,
                 quality: 0.88,
               });
@@ -560,6 +586,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
             cropQuad,
             rotation,
             filter,
+            brightness,
+            contrast,
             signatures,
             processedBlob,
             thumbnailBlob,
@@ -613,6 +641,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
               cropQuad: page.cropQuad,
               rotation: nextRotation,
               filter: page.filter,
+              brightness: page.brightness ?? 0,
+              contrast: page.contrast ?? 0,
               signatures: page.signatures,
             },
           );
@@ -644,10 +674,14 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
         for (const page of pages) {
           if (!idSet.has(page.id)) continue;
           const signatures = page.signatures ?? [];
+          const brightness = page.brightness ?? 0;
+          const contrast = page.contrast ?? 0;
           const needsProcessing =
             page.cropQuad !== null ||
             page.rotation !== 0 ||
             filter !== 'original' ||
+            brightness !== 0 ||
+            contrast !== 0 ||
             signatures.length > 0;
           let processedBlob: Blob | null = null;
           let thumbnailBlob: Blob;
@@ -656,6 +690,8 @@ export function useDocumentStore(options: UseDocumentStoreOptions = {}) {
               cropQuad: page.cropQuad,
               rotation: page.rotation,
               filter,
+              brightness,
+              contrast,
               signatures,
               quality: 0.88,
             });

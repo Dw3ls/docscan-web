@@ -45,6 +45,8 @@ export interface ScannedPage {
   filter: FilterMode;
   cropQuad: CropQuad | null;
   signatures?: SignaturePlacement[];
+  brightness?: number; // -40 sampai +40 (default 0)
+  contrast?: number; // -40 sampai +40 (default 0)
   createdAt: number;
 }
 
@@ -61,6 +63,8 @@ export interface PdfExportOptions {
   paperSize: PaperSize;
   jpegQuality: number; // 0.6 (Ringan), 0.8 (Standar), 0.92 (Tinggi)
   maxFileSizeBytes?: number | null;
+  pageMargin?: 'standard' | 'none';
+  showPageNumbers?: boolean;
 }
 
 export type PageRotation = 0 | 90 | 180 | 270;

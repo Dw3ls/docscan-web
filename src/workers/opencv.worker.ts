@@ -479,6 +479,30 @@ function applyFilter(cv: CvModule, rgba: CvModule, filter: FilterMode, scope: Ma
   return out;
 }
 
+function applyBrightnessContrast(
+  cv: CvModule,
+  rgba: CvModule,
+  brightness: number,
+  contrast: number,
+  scope: MatScope,
+): CvModule {
+  if (brightness === 0 && contrast === 0) {
+    return rgba;
+  }
+  const safeContrast = Math.max(-40, Math.min(40, contrast));
+  const safeBrightness = Math.max(-40, Math.min(40, brightness));
+  const alpha = 1 + safeContrast / 100;
+  const beta = 128 * (1 - alpha) + safeBrightness * 1.5;
+
+  const rgb = scope.track(new cv.Mat());
+  const adjusted = scope.track(new cv.Mat());
+  const out = scope.track(new cv.Mat());
+  cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB);
+  cv.convertScaleAbs(rgb, adjusted, alpha, beta);
+  cv.cvtColor(adjusted, out, cv.COLOR_RGB2RGBA);
+  return out;
+}
+
 function warpAndFilter(
   cv: CvModule,
   width: number,
@@ -487,6 +511,8 @@ function warpAndFilter(
   cropQuad: CropQuad | null,
   rotation: PageRotation,
   filter: FilterMode,
+  brightness: number = 0,
+  contrast: number = 0,
 ): { width: number; height: number; pixels: ArrayBuffer } {
   const scope = new MatScope();
   try {
@@ -527,11 +553,12 @@ function warpAndFilter(
 
     const rotated = applyRotation(cv, working, rotation, scope);
     const filtered = applyFilter(cv, rotated, filter, scope);
+    const adjusted = applyBrightnessContrast(cv, filtered, brightness, contrast, scope);
 
-    const outputCopy = new Uint8ClampedArray(filtered.data);
+    const outputCopy = new Uint8ClampedArray(adjusted.data);
     return {
-      width: filtered.cols,
-      height: filtered.rows,
+      width: adjusted.cols,
+      height: adjusted.rows,
       pixels: outputCopy.buffer,
     };
   } finally {
@@ -604,6 +631,8 @@ self.onmessage = async (event: MessageEvent<OpenCvWorkerRequest>) => {
         message.cropQuad,
         message.rotation,
         message.filter,
+        message.brightness ?? 0,
+        message.contrast ?? 0,
       );
       const response: OpenCvWorkerResponse = {
         id: message.id,
@@ -626,6 +655,8 @@ self.onmessage = async (event: MessageEvent<OpenCvWorkerRequest>) => {
         message.cropQuad,
         message.rotation,
         message.filter,
+        message.brightness ?? 0,
+        message.contrast ?? 0,
       );
       const encoded = await encodeRgbaToBlobsInWorker(
         result.width,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   createDocument,
   deleteDocumentCascade,
+  duplicateDocument,
   getStorageEstimate,
   isQuotaExceededError,
   listDocuments,
@@ -10,9 +11,12 @@ import {
 } from '../db/documentRepository';
 import type { DocumentSummary } from '../types/scanner';
 
+export type DocumentSortBy = 'updated-desc' | 'updated-asc' | 'title-asc' | 'pages-desc';
+
 export function useDocumentLibrary() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<DocumentSortBy>('updated-desc');
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
@@ -47,9 +51,17 @@ export function useDocumentLibrary() {
 
   const filteredDocuments = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return documents;
-    return documents.filter((doc) => doc.title.toLowerCase().includes(query));
-  }, [documents, searchQuery]);
+    const list = query
+      ? documents.filter((doc) => doc.title.toLowerCase().includes(query))
+      : [...documents];
+    list.sort((a, b) => {
+      if (sortBy === 'updated-asc') return a.updatedAt - b.updatedAt;
+      if (sortBy === 'title-asc') return a.title.localeCompare(b.title, 'id');
+      if (sortBy === 'pages-desc') return b.pageCount - a.pageCount || b.updatedAt - a.updatedAt;
+      return b.updatedAt - a.updatedAt;
+    });
+    return list;
+  }, [documents, searchQuery, sortBy]);
 
   const handleCreateDocument = useCallback(
     async (title?: string): Promise<DocumentSummary | null> => {
@@ -91,6 +103,26 @@ export function useDocumentLibrary() {
     }
   }, []);
 
+  const handleDuplicateDocument = useCallback(
+    async (documentId: string) => {
+      setErrorMessage(null);
+      try {
+        const cloned = await duplicateDocument(documentId);
+        if (cloned) {
+          setDocuments((prev) => [cloned, ...prev]);
+          void refreshStorageEstimate();
+        }
+      } catch (error) {
+        setErrorMessage(
+          isQuotaExceededError(error)
+            ? 'Ruang penyimpanan lokal penuh. Tidak dapat menduplikasi dokumen.'
+            : 'Gagal menduplikasi dokumen.',
+        );
+      }
+    },
+    [refreshStorageEstimate],
+  );
+
   const handleDeleteDocument = useCallback(
     async (documentId: string) => {
       setErrorMessage(null);
@@ -126,6 +158,8 @@ export function useDocumentLibrary() {
     filteredDocuments,
     searchQuery,
     setSearchQuery,
+    sortBy,
+    setSortBy,
     isLoading,
     errorMessage,
     clearError,
@@ -134,6 +168,7 @@ export function useDocumentLibrary() {
     refreshDocuments,
     createDocument: handleCreateDocument,
     renameDocument: handleRenameDocument,
+    duplicateDocument: handleDuplicateDocument,
     deleteDocument: handleDeleteDocument,
     syncSummary,
   };

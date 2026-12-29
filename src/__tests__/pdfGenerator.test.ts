@@ -101,4 +101,20 @@ describe('pdfGenerator', () => {
     const loaded = await PDFDocument.load(await pdfBlob.arrayBuffer());
     expect(loaded.getPageCount()).toBe(2);
   });
+
+  it('sets PDF title metadata, supports margin-free A4, and draws page numbers', async () => {
+    const pdfBlob = await generateDocumentPdf(
+      [makePage('p1', 0), makePage('p2', 1)],
+      {
+        fileName: 'laporan-akhir.pdf',
+        paperSize: 'a4',
+        pageMargin: 'none',
+        showPageNumbers: true,
+        jpegQuality: 0.8,
+      },
+    );
+    const loaded = await PDFDocument.load(await pdfBlob.arrayBuffer());
+    expect(loaded.getPageCount()).toBe(2);
+    expect(loaded.getTitle()).toBe('laporan-akhir');
+  });
 });

@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, Undo2, X } from 'lucide-react';
+import { AlertCircle, Loader2, Undo2, Upload, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BottomActionBar } from './components/BottomActionBar';
 import { DocumentLibraryView } from './components/DocumentLibraryView';
@@ -62,11 +62,14 @@ export function App() {
     scope: 'single' | 'all';
     singlePageIndex: number;
   } | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const handledShareRef = useRef(false);
+  const dragDepthRef = useRef(0);
+  const pushedDocHistoryRef = useRef(false);
 
   const { refreshDocuments } = library;
   const {
@@ -74,11 +77,114 @@ export function App() {
     addCapturedCameraItems,
     closeDocument: closeActiveDocument,
   } = store;
+  const activeDocId = store.activeDocument?.id ?? null;
 
   // Panaskan OpenCV.js di belakang layar saat idle agar pemindaian pertama instan.
   useEffect(() => {
     prewarmOpenCvInBackground();
   }, []);
+
+  // Sinkronkan tombol Back browser / Android agar keluar dari dokumen ke daftar dokumen.
+  useEffect(() => {
+    if (activeDocId && !pushedDocHistoryRef.current) {
+      window.history.pushState({ docscanDocId: activeDocId }, '');
+      pushedDocHistoryRef.current = true;
+    }
+  }, [activeDocId]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (!activeDocId) return;
+      pushedDocHistoryRef.current = false;
+      setEditorLaunch(null);
+      setIsAddPagePickerOpen(false);
+      setIsExportOpen(false);
+      setIsLiveCameraOpen(false);
+      setOcrConfig(null);
+      closeActiveDocument();
+      void refreshDocuments();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [activeDocId, closeActiveDocument, refreshDocuments]);
+
+  // Drag-and-drop file global & paste Ctrl+V gambar/PDF di seluruh aplikasi.
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) =>
+      Boolean(event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files'));
+
+    const isSupportedIncomingFile = (file: File) =>
+      file.type.startsWith('image/') ||
+      file.type === 'application/pdf' ||
+      /\.(jpe?g|png|webp|bmp|heic|heif|pdf)$/i.test(file.name);
+
+    const onDragEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setIsDraggingFiles(true);
+    };
+
+    const onDragOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+      }
+    };
+
+    const onDragLeave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setIsDraggingFiles(false);
+      }
+    };
+
+    const onDrop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDraggingFiles(false);
+      const dropped = event.dataTransfer?.files
+        ? Array.from(event.dataTransfer.files).filter(isSupportedIncomingFile)
+        : [];
+      if (dropped.length > 0) {
+        void addFilesToStore(dropped);
+      }
+    };
+
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const items = event.clipboardData?.files
+        ? Array.from(event.clipboardData.files).filter(isSupportedIncomingFile)
+        : [];
+      if (items.length > 0) {
+        event.preventDefault();
+        void addFilesToStore(items);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [addFilesToStore]);
 
   // Terima gambar/PDF dari menu "Bagikan" OS melalui PWA Web Share Target (?shared=1).
   useEffect(() => {
@@ -125,6 +231,10 @@ export function App() {
     setOcrConfig(null);
     closeActiveDocument();
     void refreshDocuments();
+    if (pushedDocHistoryRef.current) {
+      pushedDocHistoryRef.current = false;
+      window.history.back();
+    }
   }, [closeActiveDocument, refreshDocuments]);
 
   const editingIndex = editorLaunch
@@ -174,14 +284,34 @@ export function App() {
           totalDocuments={library.documents.length}
           searchQuery={library.searchQuery}
           onSearchChange={library.setSearchQuery}
+          sortBy={library.sortBy}
+          onSortChange={library.setSortBy}
           isLoading={library.isLoading}
           onOpenLiveCamera={() => setIsLiveCameraOpen(true)}
           onQuickScanFiles={(files, source) => void handleFilesAdded(files, source)}
           onOpenDocument={(id) => void store.openDocument(id)}
           onRenameDocument={(id, title) => void library.renameDocument(id, title)}
+          onDuplicateDocument={(id) => void library.duplicateDocument(id)}
           onDeleteDocument={(id) => void library.deleteDocument(id)}
           onDocumentsRestored={() => void library.refreshDocuments()}
         />
+
+        {isDraggingFiles && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-6"
+          >
+            <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-teal-400 bg-white px-8 py-10 text-center shadow-2xl">
+              <Upload className="h-10 w-10 text-teal-700" />
+              <p className="text-base font-bold text-slate-900">
+                Lepaskan gambar atau PDF untuk memindai
+              </p>
+              <p className="text-xs text-slate-600">
+                Mendukung JPG, PNG, WebP, dan file PDF
+              </p>
+            </div>
+          </div>
+        )}
 
         {isLiveCameraOpen && (
           <Suspense fallback={<ModalLoadingFallback />}>
@@ -358,6 +488,8 @@ export function App() {
                   pageId: editingPage.id,
                   cropQuad: currentEdits.cropQuad,
                   rotation: currentEdits.rotation,
+                  brightness: currentEdits.brightness,
+                  contrast: currentEdits.contrast,
                   signatures: currentEdits.signatures,
                   processedBlob: currentEdits.processedBlob,
                 },
@@ -388,6 +520,23 @@ export function App() {
             onClose={() => setOcrConfig(null)}
           />
         </Suspense>
+      )}
+
+      {isDraggingFiles && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-6"
+        >
+          <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-teal-400 bg-white px-8 py-10 text-center shadow-2xl">
+            <Upload className="h-10 w-10 text-teal-700" />
+            <p className="text-base font-bold text-slate-900">
+              Lepaskan gambar atau PDF untuk menambah halaman
+            </p>
+            <p className="text-xs text-slate-600">
+              Mendukung JPG, PNG, WebP, dan file PDF
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

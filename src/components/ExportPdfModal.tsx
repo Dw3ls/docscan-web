@@ -65,6 +65,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
   const [exportTab, setExportTab] = useState<ExportTab>('pdf');
   const [fileNameInput, setFileNameInput] = useState(initialName);
   const [paperSize, setPaperSize] = useState<PaperSize>('a4');
+  const [pageMargin, setPageMargin] = useState<'standard' | 'none'>('standard');
+  const [showPageNumbers, setShowPageNumbers] = useState<boolean>(false);
   const [jpegQuality, setJpegQuality] = useState<number>(0.8);
   const [maxFileSizeBytes, setMaxFileSizeBytes] = useState<number | null>(null);
 
@@ -109,6 +111,8 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
         {
           fileName: finalName,
           paperSize,
+          pageMargin,
+          showPageNumbers,
           jpegQuality,
           maxFileSizeBytes,
         },
@@ -311,6 +315,55 @@ export function ExportPdfModal({ pages, documentTitle, onClose }: ExportPdfModal
                 })}
               </div>
             </fieldset>
+
+            {paperSize === 'a4' && (
+              <fieldset disabled={isGenerating} className="space-y-2">
+                <legend className="text-sm font-semibold text-slate-900">Margin Kertas A4</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { value: 'standard', label: 'Rapi (24 pt)' },
+                      { value: 'none', label: 'Tanpa Margin' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = pageMargin === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setPageMargin(opt.value);
+                          if (generatedPdf) invalidateGenerated();
+                        }}
+                        className={[
+                          'inline-flex min-h-11 items-center justify-center rounded-lg border px-3 text-xs font-semibold transition',
+                          selected
+                            ? 'border-teal-700 bg-teal-50 text-teal-950'
+                            : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+                        ].join(' ')}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-slate-900">
+              <input
+                type="checkbox"
+                checked={showPageNumbers}
+                disabled={isGenerating}
+                onChange={(e) => {
+                  setShowPageNumbers(e.target.checked);
+                  if (generatedPdf) invalidateGenerated();
+                }}
+                className="h-4 w-4 rounded border-slate-300 accent-teal-700"
+              />
+              <span>Tampilkan nomor halaman (1 / {pages.length})</span>
+            </label>
 
             <fieldset disabled={isGenerating} className="space-y-2">
               <legend className="text-sm font-semibold text-slate-900">

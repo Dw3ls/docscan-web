@@ -27,15 +27,19 @@ export type JpegBytesEncoder = (
 
 async function buildPdfBlobWithSettings(
   orderedPages: ScannedPage[],
+  title: string,
   paperSize: PdfExportOptions['paperSize'],
+  pageMargin: 'standard' | 'none',
+  showPageNumbers: boolean,
   jpegQuality: number,
   maxSide: number | undefined,
   encodeJpeg: JpegBytesEncoder,
   onProgress?: (completed: number, total: number) => void,
 ): Promise<Blob> {
   // Dynamic import agar bundle awal tetap ringan (~540 kB pdf-lib hanya dimuat saat ekspor).
-  const { PDFDocument, rgb } = await import('pdf-lib');
+  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
   const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle(title.replace(/\.pdf$/i, '').trim() || 'DocScan Web');
   pdfDoc.setCreator('DocScan Web');
   pdfDoc.setProducer('DocScan Web (Client-Side)');
   pdfDoc.setCreationDate(new Date());
@@ -101,14 +105,16 @@ async function buildPdfBlobWithSettings(
         const isLandscape = imgW > imgH;
         const pageW = isLandscape ? A4_PORTRAIT_HEIGHT : A4_PORTRAIT_WIDTH;
         const pageH = isLandscape ? A4_PORTRAIT_WIDTH : A4_PORTRAIT_HEIGHT;
-        const usableW = pageW - A4_MARGIN * 2;
-        const usableH = pageH - A4_MARGIN * 2;
+        const margin = pageMargin === 'none' ? 0 : A4_MARGIN;
+        const bottomReserve = showPageNumbers ? Math.max(margin, 22) : margin;
+        const usableW = pageW - margin * 2;
+        const usableH = pageH - margin - bottomReserve;
 
         const scale = Math.min(usableW / imgW, usableH / imgH);
         const drawW = imgW * scale;
         const drawH = imgH * scale;
         const x = (pageW - drawW) / 2;
-        const y = (pageH - drawH) / 2;
+        const y = bottomReserve + (usableH - drawH) / 2;
 
         const page = pdfDoc.addPage([pageW, pageH]);
         page.drawImage(embeddedImage, {
@@ -121,6 +127,25 @@ async function buildPdfBlobWithSettings(
 
       onProgress?.(i + 1, orderedPages.length);
     }
+  }
+
+  if (showPageNumbers) {
+    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const pdfPages = pdfDoc.getPages();
+    const total = pdfPages.length;
+    const fontSize = 9;
+    pdfPages.forEach((pdfPage, idx) => {
+      const label = `${idx + 1} / ${total}`;
+      const textWidth = font.widthOfTextAtSize(label, fontSize);
+      const { width: pW } = pdfPage.getSize();
+      pdfPage.drawText(label, {
+        x: (pW - textWidth) / 2,
+        y: 8,
+        size: fontSize,
+        font,
+        color: rgb(0.38, 0.45, 0.54),
+      });
+    });
   }
 
   const pdfBytes = await pdfDoc.save();
@@ -140,10 +165,15 @@ export async function generateDocumentPdf(
 
   const encodeJpeg = customJpegEncoder ?? convertBlobToJpegBytes;
   const orderedPages = [...pages].sort((a, b) => a.order - b.order);
+  const pageMargin = options.pageMargin ?? 'standard';
+  const showPageNumbers = Boolean(options.showPageNumbers);
 
   let bestBlob = await buildPdfBlobWithSettings(
     orderedPages,
+    options.fileName,
     options.paperSize,
+    pageMargin,
+    showPageNumbers,
     options.jpegQuality,
     undefined,
     encodeJpeg,
@@ -160,7 +190,10 @@ export async function generateDocumentPdf(
     const startQuality = Math.min(options.jpegQuality, tier.quality);
     const candidate = await buildPdfBlobWithSettings(
       orderedPages,
+      options.fileName,
       options.paperSize,
+      pageMargin,
+      showPageNumbers,
       startQuality,
       tier.maxSide,
       encodeJpeg,

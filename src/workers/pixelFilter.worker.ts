@@ -11,6 +11,8 @@ export type PixelFilterRequest =
       type: 'PIXEL_BUFFER';
       filter: PixelFilterType;
       pixels: ArrayBuffer;
+      brightness?: number;
+      contrast?: number;
     }
   | {
       id: number;
@@ -20,6 +22,8 @@ export type PixelFilterRequest =
       filter: BasicCanvasFilterType;
       quality: number;
       maxSide?: number;
+      brightness?: number;
+      contrast?: number;
       includeThumbnail?: boolean;
       thumbnailMaxSide?: number;
     }
@@ -85,6 +89,30 @@ function applyPixelFilter(data: Uint8ClampedArray, filter: PixelFilterType): voi
   }
 }
 
+function applyBrightnessContrastPixels(
+  data: Uint8ClampedArray,
+  brightness: number,
+  contrast: number,
+): void {
+  if (brightness === 0 && contrast === 0) return;
+  const safeContrast = Math.max(-40, Math.min(40, contrast));
+  const safeBrightness = Math.max(-40, Math.min(40, brightness));
+  const alpha = 1 + safeContrast / 100;
+  const beta = safeBrightness * 1.5;
+
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v += 1) {
+    const adjusted = Math.round((v - 128) * alpha + 128 + beta);
+    lut[v] = adjusted < 0 ? 0 : adjusted > 255 ? 255 : adjusted;
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = lut[data[i]];
+    data[i + 1] = lut[data[i + 1]];
+    data[i + 2] = lut[data[i + 2]];
+  }
+}
+
 function supportsOffscreen(): boolean {
   return typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function';
 }
@@ -116,8 +144,12 @@ async function handleRenderPageBlob(
     const targetW = swap ? drawH : drawW;
     const targetH = swap ? drawW : drawH;
 
+    const brightness = req.brightness ?? 0;
+    const contrast = req.contrast ?? 0;
+    const needsPixelPass = req.filter !== 'original' || brightness !== 0 || contrast !== 0;
+
     canvas = new OffscreenCanvas(targetW, targetH);
-    const ctx = canvas.getContext('2d', { willReadFrequently: req.filter !== 'original' });
+    const ctx = canvas.getContext('2d', { willReadFrequently: needsPixelPass });
     if (!ctx) {
       throw new Error('Gagal membuat konteks OffscreenCanvas 2D.');
     }
@@ -135,9 +167,14 @@ async function handleRenderPageBlob(
       ctx.restore();
     }
 
-    if (req.filter !== 'original') {
+    if (needsPixelPass) {
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      applyPixelFilter(imageData.data, req.filter);
+      if (req.filter !== 'original') {
+        applyPixelFilter(imageData.data, req.filter);
+      }
+      if (brightness !== 0 || contrast !== 0) {
+        applyBrightnessContrastPixels(imageData.data, brightness, contrast);
+      }
       ctx.putImageData(imageData, 0, 0);
     }
 
@@ -227,6 +264,9 @@ self.onmessage = async (event: MessageEvent<PixelFilterRequest>) => {
     if (req.type === 'PIXEL_BUFFER') {
       const data = new Uint8ClampedArray(req.pixels);
       applyPixelFilter(data, req.filter);
+      if (req.brightness || req.contrast) {
+        applyBrightnessContrastPixels(data, req.brightness ?? 0, req.contrast ?? 0);
+      }
       const response: PixelFilterResponse = {
         id: req.id,
         type: 'PIXEL_BUFFER_OK',

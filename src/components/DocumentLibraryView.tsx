@@ -1,4 +1,5 @@
 import {
+  Copy,
   Download,
   FilePlus2,
   FileText,
@@ -9,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { DocumentSortBy } from '../hooks/useDocumentLibrary';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import { createBackupArchive, restoreBackupArchive } from '../services/backupService';
 import { downloadBlobFile } from '../services/imageExportService';
@@ -20,6 +22,7 @@ interface DocumentLibraryCardProps {
   doc: DocumentSummary;
   onOpen: (id: string) => void;
   onRename: (id: string, title: string) => void;
+  onDuplicate: (id: string) => void;
   onRequestDelete: (doc: DocumentSummary) => void;
 }
 
@@ -27,6 +30,7 @@ function DocumentLibraryCard({
   doc,
   onOpen,
   onRename,
+  onDuplicate,
   onRequestDelete,
 }: DocumentLibraryCardProps) {
   const coverUrl = useObjectUrl(doc.coverThumbnailBlob);
@@ -121,6 +125,14 @@ function DocumentLibraryCard({
           </button>
           <button
             type="button"
+            onClick={() => onDuplicate(doc.id)}
+            aria-label={`Duplikat dokumen ${doc.title}`}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-700 transition hover:bg-slate-100 active:bg-slate-200"
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             onClick={() => onRequestDelete(doc)}
             aria-label={`Hapus dokumen ${doc.title}`}
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-red-700 transition hover:bg-red-50 active:bg-red-100"
@@ -138,11 +150,14 @@ interface DocumentLibraryViewProps {
   totalDocuments: number;
   searchQuery: string;
   onSearchChange: (value: string) => void;
+  sortBy: DocumentSortBy;
+  onSortChange: (sort: DocumentSortBy) => void;
   isLoading: boolean;
   onOpenLiveCamera: () => void;
   onQuickScanFiles: (files: FileList, source: 'camera' | 'gallery' | 'pdf') => void;
   onOpenDocument: (documentId: string) => void;
   onRenameDocument: (documentId: string, title: string) => void;
+  onDuplicateDocument: (documentId: string) => void;
   onDeleteDocument: (documentId: string) => void;
   onDocumentsRestored: () => void;
 }
@@ -152,11 +167,14 @@ export function DocumentLibraryView({
   totalDocuments,
   searchQuery,
   onSearchChange,
+  sortBy,
+  onSortChange,
   isLoading,
   onOpenLiveCamera,
   onQuickScanFiles,
   onOpenDocument,
   onRenameDocument,
+  onDuplicateDocument,
   onDeleteDocument,
   onDocumentsRestored,
 }: DocumentLibraryViewProps) {
@@ -312,6 +330,24 @@ export function DocumentLibraryView({
             <span className="mr-1 text-xs font-semibold text-slate-600 sm:text-sm">
               {totalDocuments} dokumen
             </span>
+            {totalDocuments > 1 && (
+              <>
+                <label htmlFor="sort-documents" className="sr-only">
+                  Urutkan dokumen
+                </label>
+                <select
+                  id="sort-documents"
+                  value={sortBy}
+                  onChange={(e) => onSortChange(e.target.value as DocumentSortBy)}
+                  className="min-h-11 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                >
+                  <option value="updated-desc">Terbaru</option>
+                  <option value="updated-asc">Terlama</option>
+                  <option value="title-asc">Judul A-Z</option>
+                  <option value="pages-desc">Halaman Terbanyak</option>
+                </select>
+              </>
+            )}
             {totalDocuments > 0 && (
               <button
                 type="button"
@@ -359,6 +395,7 @@ export function DocumentLibraryView({
                 doc={doc}
                 onOpen={onOpenDocument}
                 onRename={onRenameDocument}
+                onDuplicate={onDuplicateDocument}
                 onRequestDelete={setPendingDelete}
               />
             ))}
@@ -379,6 +416,9 @@ export function DocumentLibraryView({
             <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
               Foto dokumen Anda diproses langsung di browser dan tersimpan otomatis di perangkat
               ini agar tetap aman dan bisa dibuka saat offline.
+            </p>
+            <p className="mt-2 hidden text-xs text-slate-500 sm:block">
+              Tip desktop: seret file gambar/PDF ke layar ini atau tempel screenshot dengan Ctrl+V.
             </p>
             <div className="mt-6 flex justify-center">
               <button

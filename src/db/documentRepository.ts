@@ -89,6 +89,41 @@ export async function renameDocument(documentId: string, title: string): Promise
   });
 }
 
+export async function duplicateDocument(documentId: string): Promise<DocumentSummary | null> {
+  const now = Date.now();
+  return db.transaction('rw', db.documents, db.pages, async () => {
+    const existing = await db.documents.get(documentId);
+    if (!existing) return null;
+
+    const existingPages = await db.pages.where('documentId').equals(documentId).toArray();
+    existingPages.sort((a, b) => a.order - b.order);
+
+    const newDocId = generateId();
+    const clonedPages: StoredPage[] = existingPages.map((page, idx) => ({
+      ...page,
+      id: generateId(),
+      documentId: newDocId,
+      order: idx,
+      createdAt: now,
+    }));
+
+    const newDoc: DocumentSummary = {
+      id: newDocId,
+      title: `${existing.title} (Salinan)`,
+      pageCount: clonedPages.length,
+      coverThumbnailBlob: clonedPages.length > 0 ? clonedPages[0].thumbnailBlob : null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.documents.add(newDoc);
+    if (clonedPages.length > 0) {
+      await db.pages.bulkAdd(clonedPages);
+    }
+    return newDoc;
+  });
+}
+
 export async function deleteDocumentCascade(documentId: string): Promise<void> {
   await db.transaction('rw', db.documents, db.pages, async () => {
     await db.pages.where('documentId').equals(documentId).delete();
@@ -144,7 +179,14 @@ export async function updateStoredPage(
   pageId: string,
   updates: Pick<
     StoredPage,
-    'processedBlob' | 'thumbnailBlob' | 'rotation' | 'filter' | 'cropQuad' | 'signatures'
+    | 'processedBlob'
+    | 'thumbnailBlob'
+    | 'rotation'
+    | 'filter'
+    | 'cropQuad'
+    | 'signatures'
+    | 'brightness'
+    | 'contrast'
   >,
 ): Promise<{ summary: DocumentSummary; page: StoredPage }> {
   const now = Date.now();

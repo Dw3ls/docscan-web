@@ -9,6 +9,7 @@ import {
   deleteDocumentPage,
   deleteMultipleDocumentPages,
   deleteSignatureItem,
+  duplicateDocument,
   getDocumentWithPages,
   listDocuments,
   listSavedSignatures,
@@ -151,5 +152,30 @@ describe('documentRepository (IndexedDB)', () => {
     expect(await listSavedSignatures()).toHaveLength(1);
     await deleteSignatureItem('s1');
     expect(await listSavedSignatures()).toHaveLength(0);
+  });
+
+  it('duplicates a document and all its pages with independent IDs', async () => {
+    const doc = await createDocument('Asli');
+    await appendPagesToDocument(doc.id, [
+      { ...makePageInput(doc.id, 'o1', 'one'), filter: 'magic-color', brightness: 12, contrast: 8 },
+      { ...makePageInput(doc.id, 'o2', 'two'), filter: 'grayscale' },
+    ]);
+
+    const cloned = await duplicateDocument(doc.id);
+    expect(cloned).not.toBeNull();
+    expect(cloned!.id).not.toBe(doc.id);
+    expect(cloned!.title).toBe('Asli (Salinan)');
+    expect(cloned!.pageCount).toBe(2);
+
+    const clonedData = await getDocumentWithPages(cloned!.id);
+    expect(clonedData!.pages).toHaveLength(2);
+    expect(clonedData!.pages[0].id).not.toBe('o1');
+    expect(clonedData!.pages[0].brightness).toBe(12);
+    expect(clonedData!.pages[0].contrast).toBe(8);
+    expect(clonedData!.pages[1].filter).toBe('grayscale');
+
+    await deleteDocumentCascade(cloned!.id);
+    const originalStillThere = await getDocumentWithPages(doc.id);
+    expect(originalStillThere!.pages).toHaveLength(2);
   });
 });

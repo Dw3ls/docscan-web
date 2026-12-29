@@ -349,6 +349,8 @@ export interface WarpAndFilterOptions {
   cropQuad: CropQuad | null;
   rotation: PageRotation;
   filter: FilterMode;
+  brightness?: number;
+  contrast?: number;
   quality?: number;
   maxSide?: number;
   signal?: AbortSignal;
@@ -374,6 +376,8 @@ export async function warpAndFilterWithThumbnail(
         cropQuad: options.cropQuad,
         rotation: options.rotation,
         filter: options.filter,
+        brightness: options.brightness ?? 0,
+        contrast: options.contrast ?? 0,
         quality,
         includeThumbnail: true,
         thumbnailMaxSide: 360,
@@ -401,6 +405,8 @@ export async function warpAndFilterWithThumbnail(
         cropQuad: options.cropQuad,
         rotation: options.rotation,
         filter: options.filter,
+        brightness: options.brightness ?? 0,
+        contrast: options.contrast ?? 0,
       },
       [pixels],
     );
@@ -442,6 +448,8 @@ export async function warpAndFilterImage(
         cropQuad: options.cropQuad,
         rotation: options.rotation,
         filter: options.filter,
+        brightness: options.brightness ?? 0,
+        contrast: options.contrast ?? 0,
         quality,
         includeThumbnail: false,
       });
@@ -465,6 +473,8 @@ export async function warpAndFilterImage(
         cropQuad: options.cropQuad,
         rotation: options.rotation,
         filter: options.filter,
+        brightness: options.brightness ?? 0,
+        contrast: options.contrast ?? 0,
       },
       [pixels],
     );

@@ -29,6 +29,8 @@ export type OpenCvWorkerRequest =
       cropQuad: CropQuad | null;
       rotation: PageRotation;
       filter: FilterMode;
+      brightness?: number;
+      contrast?: number;
     }
   | {
       id: number;
@@ -38,6 +40,8 @@ export type OpenCvWorkerRequest =
       cropQuad: CropQuad | null;
       rotation: PageRotation;
       filter: FilterMode;
+      brightness?: number;
+      contrast?: number;
       quality: number;
       includeThumbnail?: boolean;
       thumbnailMaxSide?: number;
